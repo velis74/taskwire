@@ -36,8 +36,10 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import PlainTextResponse
+from fastapi_viewsets.conf import settings as viewset_settings
 from fastapi_viewsets.decorators.route_viewset import route_viewset
 from fastapi_viewsets.events import register_events
+from fastapi_viewsets.middleware.idempotency import Idempotency
 from fastapi_viewsets.mux_ws import process_command
 from muxws import accept, PeerRegistry, Stream
 
@@ -107,6 +109,9 @@ def create_app() -> FastAPI:
 
     router = APIRouter()
     register_taskwire_rest(router)  # the six calls, on REST and on the socket
+    # A repeat of a proxy call attaches to the running action instead of running it again.
+    if not any(isinstance(middleware, Idempotency) for middleware in viewset_settings.viewsets_command_middleware):
+        viewset_settings.viewsets_command_middleware.insert(0, Idempotency())
     if PUSH == "events":
         register_events(router)
     # Tracked through the `TaskwireMiddleware` that `register_taskwire_rest` listed.

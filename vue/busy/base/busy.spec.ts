@@ -13,6 +13,7 @@ import type { BusyState, CallEvent, CallSource } from './busy';
 const viewsets = vi.hoisted(() => ({
   listeners: new Set<(event: unknown) => void>(),
   retryNow: vi.fn(),
+  liveness: new Set<(signal: unknown) => void>(),
 }));
 
 vi.mock('@dynamicforms/fastapi-viewsets', async (importOriginal) => ({
@@ -22,6 +23,10 @@ vi.mock('@dynamicforms/fastapi-viewsets', async (importOriginal) => ({
     return () => viewsets.listeners.delete(listener);
   },
   retryNow: viewsets.retryNow,
+  attachCallLiveness: (source: { subscribe(listener: (signal: unknown) => void): () => void }) => {
+    const signals = (signal: unknown) => viewsets.liveness.forEach((listener) => listener(signal));
+    return source.subscribe(signals);
+  },
 }));
 
 /** A source whose events the test writes. */
@@ -80,13 +85,19 @@ function fakeHttp(handler: (url: string, headers: Record<string, string>) => Rep
   });
 }
 
-function snapshot(token: string, rev: number, percent: number | null, label: string | null): unknown {
+function snapshot(
+  token: string,
+  rev: number,
+  percent: number | null,
+  label: string | null,
+  state = 'running',
+): unknown {
   return {
     v: 1,
     token,
     rev,
     progress: {
-      state: 'running',
+      state,
       percent,
       label: label === null ? null : { text: label },
       data: {},
@@ -365,5 +376,96 @@ describe('viewsetCallSource (TW-TS-025)', () => {
     expect(viewsets.retryNow).toHaveBeenCalledTimes(1);
     tw.dispose();
     expect(viewsets.listeners.size).toBe(0);
+  });
+});
+
+describe('call liveness (TW-TS-026)', () => {
+  /** A source with `alive()`, recording what it hears. */
+  function livenessSource() {
+    const source = manualSource();
+    const signals: [string, boolean][] = [];
+    return Object.assign(source, { alive: (key: string, waiting: boolean) => signals.push([key, waiting]), signals });
+  }
+
+  it('passes each change of a followed operation as a sign of life, a background call included', async () => {
+    const source = livenessSource();
+    tw.attachCalls(source);
+    const token = new_token();
+    documents.set(token, snapshot(token, 1, 10, null));
+    source.emit(start(token, true));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(source.signals).toEqual([[token, false]]);
+    documents.set(token, snapshot(token, 2, 20, null));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(source.signals).toEqual([
+      [token, false],
+      [token, false],
+    ]);
+    // Unchanged reads are no sign of life.
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(source.signals).toHaveLength(2);
+    expect(tw.busy.calls).toEqual([]);
+    expect(tw.operations).toEqual([]);
+  });
+
+  it('signals waiting while the operation waits for input, and releases it once, also when it ends', async () => {
+    const source = livenessSource();
+    tw.attachCalls(source);
+    const token = new_token();
+    documents.set(token, snapshot(token, 1, null, null, 'waiting_input'));
+    source.emit(start(token));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(source.signals).toEqual([[token, true]]);
+    documents.set(token, snapshot(token, 2, 100, null, 'done'));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(source.signals).toEqual([
+      [token, true],
+      [token, false],
+    ]);
+  });
+
+  it('passes nothing for an operation that ends without having waited', async () => {
+    const source = livenessSource();
+    tw.attachCalls(source);
+    const token = new_token();
+    documents.set(token, snapshot(token, 1, 100, null, 'done'));
+    source.emit(start(token));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(source.signals).toEqual([]);
+  });
+
+  it('follows a call for alive() under progressUi: false, and none without a source that takes it', async () => {
+    configure_taskwire({ progressUi: false });
+    const plain = manualSource();
+    const live = livenessSource();
+    tw.attachCalls(plain);
+    tw.attachCalls(live);
+    const silent = new_token();
+    const followed = new_token();
+    documents.set(silent, snapshot(silent, 1, 10, null));
+    documents.set(followed, snapshot(followed, 1, 10, null));
+    plain.emit(start(silent));
+    live.emit(start(followed));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reads.some((url) => url.endsWith(silent))).toBe(false);
+    expect(live.signals).toEqual([[followed, false]]);
+    expect(tw.busy.visible).toBe(false);
+  });
+
+  it('viewsetCallSource forwards alive() to attachCallLiveness while attached', async () => {
+    const { viewsetCallSource } = await import('../../fastapi-viewsets');
+    const signals: unknown[] = [];
+    const listener = (signal: unknown) => signals.push(signal);
+    viewsets.liveness.add(listener);
+    try {
+      const source = viewsetCallSource();
+      const detach = tw.attachCalls(source);
+      source.alive!('k', true);
+      detach();
+      source.alive!('k', false);
+      expect(signals).toEqual([{ key: 'k', waiting: true }]);
+    } finally {
+      viewsets.liveness.delete(listener);
+    }
   });
 });

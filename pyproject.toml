@@ -37,11 +37,11 @@ fastapi = ["fastapi>=0.100"]
 # (TW-CALL-*); delivery filters that run on poll as on push (TW-EVT-004); and executor outcomes as
 # library exceptions plus `Middleware.executor_started()` / `on_transition()`, reported on a process
 # exit in every pool, so `contrib/viewsets.py` imports no Celery (TW-CALL-101, TW-CALL-105).
-viewsets = ["dynamicforms-fastapi-viewsets>=0.15.3"]
+viewsets = ["dynamicforms-fastapi-viewsets>=0.16.5"]
 # The six request/response calls run as viewset commands over the socket (TW-REST-004).
 # muxws >=0.4.1: `Peer.close()` flushes queued frames, so the `goaway` of `goaway_if_stale`
 # (TW-WS-007) reaches the client.
-muxws = ["muxws>=0.4.1", "dynamicforms-fastapi-viewsets[muxws]>=0.15.3"]
+muxws = ["muxws>=0.4.1", "dynamicforms-fastapi-viewsets[muxws]>=0.16.5"]
 
 [dependency-groups]
 # Everything the test suite, the linters and the demo need.

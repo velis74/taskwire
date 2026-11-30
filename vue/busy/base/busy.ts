@@ -9,13 +9,16 @@
  *
  * taskwire renders nothing from it. `taskwire/vue`'s `useBusy()` makes it reactive and
  * `taskwire/vuetify`'s `useBusyDialog()` presents it through the modal kit; both are opt-in.
+ *
+ * A source with `alive()` also hears from the operations it started: every change of a followed
+ * call's operation while it runs is passed to it as a sign of life (TW-TS-026).
  */
 
 import { isUuid } from '../../call-tracking/call-tracking';
 import type { TaskwireUiConfig } from '../../client/config';
 import type { KeyedCall } from '../../client/types';
 import type { Operation } from '../../operation/base/operation';
-import type { Text } from '../../wire/wire';
+import { isTerminal, type Text } from '../../wire/wire';
 
 /**
  * What happens to one call, as a `CallSource` reports it. The shape of `CallEvent` in
@@ -44,6 +47,12 @@ export interface CallSource {
   subscribe(listener: (event: CallEvent) => void): () => void;
   /** Sends every repeat that is waiting for its delay now. */
   retryNow?(): void;
+  /**
+   * A sign of life of the operation a call of this source runs under its key: a change of the
+   * operation while it is neither terminal nor closed. `waiting` is true while the operation is
+   * `waiting_input`, and false on the first change after it, also when the operation then ends.
+   */
+  alive?(key: string, waiting: boolean): void;
 }
 
 /** One call `BusyState.calls` lists. */
@@ -85,11 +94,21 @@ export const IDLE: BusyState = Object.freeze({
   label: null,
 });
 
+/** The age at which a call is followed for its sources' `alive()` under `progressUi: false`. */
+const LIVENESS_FOLLOW_DELAY_MS = 250;
+
 /** @internal What `BusyCalls` needs from its client. */
 export interface BusyHost {
   uiPolicy(): Readonly<Pick<TaskwireUiConfig, 'progressUi' | 'unreachableAfter'>>;
-  /** Follow `call` under its key as `trackCall()` does; `onChange` runs on every change of the handle. */
-  followBusyCall(call: KeyedCall<void>, onChange: () => void): { operation: Operation<unknown>; stop: () => void };
+  /**
+   * Follow `call` under its key as `trackCall()` does; `onChange` runs on every change of the handle.
+   * `visible: false` keeps the handle out of `tw.operations`.
+   */
+  followBusyCall(
+    call: KeyedCall<void>,
+    onChange: () => void,
+    visible: boolean,
+  ): { operation: Operation<unknown>; stop: () => void };
 }
 
 interface Tracked {
@@ -105,6 +124,8 @@ interface Tracked {
   operation: Operation<unknown> | null;
   stopFollowing: (() => void) | null;
   settle: ((ok: boolean) => void) | null;
+  /** The last sign of life passed to the sources was `waiting`. */
+  waiting: boolean;
 }
 
 /** @internal The calls of every attached source, reduced to a `BusyState`. One per `Taskwire`. */
@@ -182,23 +203,33 @@ export class BusyCalls {
         operation: null,
         stopFollowing: null,
         settle: null,
+        waiting: false,
       };
       this.calls.set(key, call);
       const policy = this.host.uiPolicy().progressUi;
-      if (policy !== false) {
-        const tracked = call;
-        tracked.timer = setTimeout(() => {
+      const tracked = call;
+      tracked.timer = setTimeout(
+        () => {
           tracked.timer = null;
           tracked.due = true;
           this.follow(tracked);
           this.refresh();
-        }, policy.delay);
-      }
+        },
+        policy === false ? LIVENESS_FOLLOW_DELAY_MS : policy.delay,
+      );
     } else if (background) {
       call.background = true;
-      this.unfollow(call);
     }
     call.starts.set(source, (call.starts.get(source) ?? 0) + 1);
+    if (call.due) {
+      if (call.background && !this.hasLiveness(call)) this.unfollow(call);
+      else this.follow(call);
+    }
+  }
+
+  /** Whether a source that started `call` takes signs of life. */
+  private hasLiveness(call: Tracked): boolean {
+    return [...call.starts.keys()].some((source) => source.alive !== undefined);
   }
 
   /** One `start` of `source` has settled; the call leaves with the last one. */
@@ -216,8 +247,14 @@ export class BusyCalls {
     this.unfollow(call);
   }
 
+  /**
+   * Follows a due call under its key: a listed call (non-background, `progressUi` on) for `tw.busy`,
+   * and any call a source with `alive()` started, for its signs of life.
+   */
   private follow(call: Tracked): void {
-    if (call.background || !isUuid(call.key)) return;
+    if (call.stopFollowing !== null || !isUuid(call.key)) return;
+    const listed = !call.background && this.host.uiPolicy().progressUi !== false;
+    if (!listed && !this.hasLiveness(call)) return;
     let settle: (ok: boolean) => void = () => undefined;
     const promise = new Promise<void>((resolve, reject) => {
       settle = (ok) => (ok ? resolve() : reject(new Error(`call ${call.key} failed`)));
@@ -225,9 +262,30 @@ export class BusyCalls {
     // A key that already has a handle reuses it, and nothing else then handles this promise.
     promise.catch(() => undefined);
     call.settle = settle;
-    const followed = this.host.followBusyCall(Object.assign(promise, { key: call.key }), () => this.refresh(true));
+    const followed = this.host.followBusyCall(
+      Object.assign(promise, { key: call.key }),
+      () => {
+        this.signalLife(call);
+        this.refresh(true);
+      },
+      listed,
+    );
     call.operation = followed.operation;
     call.stopFollowing = followed.stop;
+  }
+
+  /** Passes a change of `call`'s operation to the sources of `call` that take signs of life. */
+  private signalLife(call: Tracked): void {
+    const operation = call.operation;
+    const progress = operation?.progress ?? null;
+    if (operation === null || progress === null) return;
+    let waiting: boolean;
+    if (operation.closed || isTerminal(progress)) {
+      if (!call.waiting) return;
+      waiting = false;
+    } else waiting = progress.state === 'waiting_input';
+    call.waiting = waiting;
+    [...call.starts.keys()].forEach((source) => source.alive?.(call.key, waiting));
   }
 
   private unfollow(call: Tracked): void {

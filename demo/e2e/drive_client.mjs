@@ -32,6 +32,7 @@ import { JsonCodec, registerCodec } from 'muxws';
 import { connect } from 'muxws/node';
 
 import { use_taskwire } from '../../dist/index.js';
+import { viewsetCallSource } from '../../dist/fastapi-viewsets.js';
 import { attachMuxws, detachMuxws } from '../../dist/muxws.js';
 
 const SESSION_COOKIE = 'taskwire_demo_session';
@@ -657,6 +658,74 @@ async function phaseTrackedCall(h) {
 }
 
 /**
+ * `call keepalive` (TW-TS-026): with `viewsetCallSource()` attached, the progress reports of a call's
+ * operation keep the call alive past `repeat.withinMs`. `audit` runs about 4 s with a report every
+ * 0.25 s and answers; `stall` reports once and then runs 6 s silently, and its call rejects about
+ * `withinMs` after that report, within one attempt timeout. Attempts time out after 600 ms and are
+ * repeated; `Idempotency` attaches each repeat to the running action.
+ */
+async function phaseCallKeepalive(h) {
+  const { ledger } = h;
+  const WITHIN_MS = 1_500;
+  const ATTEMPT_MS = 600;
+  const options = { basePath: '/demo/positions', pkFieldName: 'id', validateSchema: false, repeat: { withinMs: WITHIN_MS } };
+  const Base = h.wire === 'websocket' ? MuxwsProxyImpl : RestProxyImpl;
+  class Positions extends Base {
+    audit() {
+      return this.request('POST', '/audit');
+    }
+
+    stall() {
+      return this.request('POST', '/stall');
+    }
+  }
+  const positions = new Positions(
+    h.wire === 'websocket'
+      ? { ...options, peer: h.peer, timeoutMs: ATTEMPT_MS }
+      : { ...options, axiosInstance: h.client, attemptTimeoutMs: ATTEMPT_MS },
+  );
+  const detach = h.tw.attachCalls(viewsetCallSource());
+  try {
+    const started = Date.now();
+    let answer = null;
+    let failure = null;
+    try {
+      answer = await positions.audit();
+    } catch (error) {
+      failure = error;
+    }
+    const took = Date.now() - started;
+    ledger.check(
+      'keepalive.answers',
+      'a call that runs past repeat.withinMs while its operation reports progress answers',
+      answer?.audited > 0 && took > WITHIN_MS,
+      `answer ${JSON.stringify(answer)}, ${took} ms, error ${failure?.code ?? failure?.name ?? failure}`,
+    );
+
+    const call = positions.stall();
+    let lastReport = null;
+    h.tw.trackCall(call, (operation) => {
+      if (operation.progress?.state === 'running' && lastReport === null) lastReport = Date.now();
+    });
+    let rejected = null;
+    try {
+      await call;
+    } catch (error) {
+      rejected = error;
+    }
+    const after = lastReport === null ? null : Date.now() - lastReport;
+    ledger.check(
+      'keepalive.ends',
+      'a call whose operation stops reporting rejects withinMs after its last report, within one attempt timeout',
+      rejected !== null && after !== null && after >= WITHIN_MS - 500 && after <= WITHIN_MS + ATTEMPT_MS + 1_000,
+      `rejected ${rejected?.code ?? rejected?.name ?? rejected}, ${after} ms after the report was seen`,
+    );
+  } finally {
+    detach();
+  }
+}
+
+/**
  * A new client, with its own connection over a socket, that calls `track()` on an ended operation and
  * returns the terminal progress it reads (TW-TS-007), or `null`.
  */
@@ -809,6 +878,7 @@ async function runWire(base, wire) {
     await phaseDismiss(h);
     await phaseHold(h);
     await phaseTrackedCall(h);
+    await phaseCallKeepalive(h);
   } catch (error) {
     h.ledger.check('driver.completes', 'the driver reached the end of its phases', false, String(error?.stack ?? error));
   } finally {
