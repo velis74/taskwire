@@ -179,24 +179,20 @@ function settle(button: string | null): void {
 
 /**
  * Puts the question in the scrim and settles with the chosen button. `DialogPresenter` decides which
- * question, in which tab and when (TW-TAB-003), and sends the answer.
+ * question, in which tab and when (TW-TAB-003), sends the answer, and aborts `withdrawn` when the
+ * question is answered in another tab, withdrawn or replaced by the operation's next one (TW-DLG-016).
  */
-const present: PresentDialog = (_operation, dialog) =>
+const present: PresentDialog = (_operation, dialog, withdrawn) =>
   new Promise((resolve) => {
     settle(null);
     pending = resolve;
     asking.value = dialog.id;
+    withdrawn.addEventListener('abort', () => {
+      if (pending === resolve) settle(null);
+    });
   });
 
 let plainDialogs: DialogPresenter | null = new DialogPresenter({ client: tw, present });
-
-// Close the scrim when its dialog id is no longer open: answered in another tab, withdrawn
-// (TW-DLG-016), or replaced by the operation's next question.
-onScopeDispose(
-  tw.onRegisterChange(() => {
-    if (asking.value !== null && openDialogFor(asking.value) === null) settle(null);
-  }),
-);
 
 /**
  * The open question with its `params` as label/value rows. `params` is free-form (TW-TXT-003), and
@@ -401,12 +397,13 @@ function resultText(entry: Operation<unknown>): string | null {
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink);
   font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-/* `v-app` ships its own background and font; this page's theme is the one on `body` above. */
-.v-application, .v-application .v-application__wrap { background: transparent !important; }
-.v-application { font: inherit !important; color: inherit !important; }
+/* `v-app` ships its own background and font; this page's theme is the one on `body` above. Vuetify's styles are in
+   cascade layers, so these unlayered rules override them. */
+.v-application, .v-application .v-application__wrap { background: transparent; }
+.v-application { font: inherit; color: inherit; }
 main { max-width: 60rem; margin: 0 auto; padding: 2rem 1.25rem 5rem; }
 h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
-h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+h2 { margin: 0; font-size: 1rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .lede { color: var(--muted); margin: 0 0 1.75rem; max-width: 46rem; }
 
 .wire { display: flex; gap: .5rem; align-items: center; margin-bottom: 1.25rem; }

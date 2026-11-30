@@ -401,8 +401,8 @@ and Collect and Dismiss while it holds one. It emits `collected` with the releas
 `Result` and the operation, and `error` with the error and the operation when a write rejects. It
 renders nothing while the register is empty.
 
-`taskwire/vuetify` imports `@dynamicforms/vuetify-modal-form-kit` ^0.11.2 and
-`@dynamicforms/vuetify-inputs` `>=0.15.0 <0.17`, both optional peers.
+`taskwire/vuetify` runs on Vuetify 4 (`vuetify` ^4.3.5) and imports `@dynamicforms/vuetify-modal-form-kit` ^0.12.0
+and `@dynamicforms/vuetify-inputs` `>=0.17.0 <0.18`, all three optional peers.
 
 `useBusyDialog({ client?, translate?, title?, component?, showCalls? })` opens one modal through
 the modal kit's `custom()`, with the body passed as a component, while `tw.busy.visible` holds and
@@ -433,9 +433,13 @@ timers, and `taskwire/vuetify` uses both.
 
 `new DialogPresenter({ client, present, dialogAdoptDelay?, timers? })` applies `DialogAdoption` to
 every open question of `client.register` and answers through `operation.answer()`.
-`present(operation, dialog)` puts one question on screen and resolves with the chosen button id;
-any value that is not a declared button id, `null` or a rejection included, answers nothing and
-leaves the question open. A question already on screen is not presented again.
+`present(operation, dialog, withdrawn)` puts one question on screen and resolves with the chosen
+button id; any value that is not a declared button id, `null` or a rejection included, answers
+nothing and leaves the question open. `withdrawn` is an `AbortSignal` that aborts when the question
+leaves `open` - answered in another tab, cancelled, or withdrawn by the operation's end -, when it is
+no longer its operation's oldest open question, or when the operation leaves the register; `present`
+then closes the dialog; whatever it settles with answers nothing. A question already on
+screen is not presented again.
 `dialogAdoptDelay` defaults to `taskwireConfig().dialogAdoptDelay`. `dispose()` stops it.
 `useTaskwireDialogs` is a `DialogPresenter` whose `present` is the modal kit.
 There is no cross-tab synchronisation anywhere: no `BroadcastChannel`, no leader election.

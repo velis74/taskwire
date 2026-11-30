@@ -1,0 +1,8 @@
+{
+  // The Playwright suite of the demo and its configuration, type-checked and linted against the @playwright/test types.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["**/*.ts", "../../playwright.config.ts"]
+}

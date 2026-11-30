@@ -1,7 +1,7 @@
 {
   "name": "taskwire",
   "private": false,
-  "version": "0.5.3",
+  "version": "0.5.4",
   "type": "module",
   "description": "Progress reporting and awaitable dialogs for long-running server-side operations.",
   "author": "Jure Erznožnik <jure.erznoznik@velis.si>",
@@ -82,6 +82,7 @@
   "scripts": {
     "build": "vite build",
     "test": "vitest run --coverage",
+    "test:e2e": "playwright test",
     "lint": "node scripts/lint.mjs",
     "docs:dev": "npm run docs:dev -w docs",
     "docs:build": "npm run docs:build -w docs",
@@ -100,12 +101,12 @@
   },
   "peerDependencies": {
     "@dynamicforms/fastapi-viewsets": ">=0.13.0 <0.17",
-    "@dynamicforms/vuetify-inputs": ">=0.15.0 <0.17",
-    "@dynamicforms/vuetify-modal-form-kit": "^0.11.2",
+    "@dynamicforms/vuetify-inputs": ">=0.17.0 <0.18",
+    "@dynamicforms/vuetify-modal-form-kit": "^0.12.0",
     "axios": "^1.13.6",
     "muxws": "^0.4.1",
     "vue": "^3.4",
-    "vuetify": "^3.9"
+    "vuetify": "^4.3.5"
   },
   "peerDependenciesMeta": {
     "@dynamicforms/fastapi-viewsets": {
@@ -129,8 +130,9 @@
   },
   "devDependencies": {
     "@dynamicforms/fastapi-viewsets": "^0.16.3",
-    "@dynamicforms/vuetify-inputs": "^0.16.4",
-    "@dynamicforms/vuetify-modal-form-kit": "^0.11.2",
+    "@dynamicforms/vuetify-inputs": "^0.17.0",
+    "@dynamicforms/vuetify-modal-form-kit": "^0.12.0",
+    "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.11",
     "@vitejs/plugin-vue": "^6.0.11",
     "@vitest/coverage-v8": "^5",
@@ -146,7 +148,7 @@
     "vite-plugin-dts": "^5",
     "vitest": "^5",
     "vue-tsc": "^3",
-    "vuetify": "^3.13.8",
+    "vuetify": "^4.3.5",
     "ws": "^8.23.0"
   },
   "allowScripts": {
