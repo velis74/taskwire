@@ -401,8 +401,8 @@ and Collect and Dismiss while it holds one. It emits `collected` with the releas
 `Result` and the operation, and `error` with the error and the operation when a write rejects. It
 renders nothing while the register is empty.
 
-`taskwire/vuetify` imports `@dynamicforms/vuetify-modal-form-kit` ^0.11.2 and
-`@dynamicforms/vuetify-inputs` `>=0.15.0 <0.17`, both optional peers.
+`taskwire/vuetify` runs on Vuetify 4 (`vuetify` ^4.3.5) and imports `@dynamicforms/vuetify-modal-form-kit` ^0.12.0
+and `@dynamicforms/vuetify-inputs` `>=0.17.0 <0.18`, all three optional peers.
 
 `useBusyDialog({ client?, translate?, title?, component?, showCalls? })` opens one modal through
 the modal kit's `custom()`, with the body passed as a component, while `tw.busy.visible` holds and

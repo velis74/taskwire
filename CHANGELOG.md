@@ -6,6 +6,13 @@ documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] - 2026-11-30
+
+### Changed
+
+- `taskwire/vuetify` runs on Vuetify 4: the optional npm peers are `vuetify` ^4.3.5, `@dynamicforms/vuetify-inputs`
+  `>=0.17.0 <0.18` and `@dynamicforms/vuetify-modal-form-kit` ^0.12.0. Vuetify 3 is not supported.
+
 ## [0.5.3] - 2026-11-26
 
 ### Changed

@@ -10,12 +10,12 @@
   },
   "dependencies": {
     "@dynamicforms/fastapi-viewsets": "^0.16.3",
-    "@dynamicforms/vuetify-modal-form-kit": "^0.11.2",
+    "@dynamicforms/vuetify-modal-form-kit": "^0.12.0",
     "@mdi/font": "^7.4.47",
     "axios": "^1.21.1",
     "muxws": "^0.4.6",
     "vue": "^3.5.46",
-    "vuetify": "^3.13.8"
+    "vuetify": "^4.3.5"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.11",

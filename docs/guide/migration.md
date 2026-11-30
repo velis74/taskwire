@@ -9,6 +9,26 @@ exists.
 
 <!-- New releases go directly below this comment, above the previous one, as `## Upgrading to vX.Y.Z (from vA.B.x)`. -->
 
+## Upgrading to v0.5.4 (from v0.5.3)
+
+### Vuetify 4
+
+`taskwire/vuetify` runs on Vuetify 4 only. Its optional npm peers are `vuetify` ^4.3.5,
+`@dynamicforms/vuetify-inputs` `>=0.17.0 <0.18` and `@dynamicforms/vuetify-modal-form-kit` ^0.12.0. taskwire's API
+does not change, and the core, `taskwire/vue`, `taskwire/muxws` and `taskwire/fastapi-viewsets` do not use Vuetify.
+An application on Vuetify 3 stays on taskwire 0.5.3.
+
+Upgrade the application to Vuetify 4 following Vuetify's upgrade guide, the
+[vuetify-inputs migration guide](https://docs.velis.si/dynamicforms/vuetify-inputs/guide/migration) and the
+[modal kit migration guide](https://docs.velis.si/dynamicforms/vuetify-modal-form-kit/guide/migration):
+
+```bash
+npm install vuetify@^4.3.5 @dynamicforms/vuetify-inputs@^0.17.0 @dynamicforms/vuetify-modal-form-kit@^0.12.0
+```
+
+The question dialogs of `useTaskwireDialogs()` and the busy dialog of `useBusyDialog()` are the modal kit's dialogs:
+on Vuetify 4 their button labels are not uppercase (Material Design 3).
+
 ## Upgrading to v0.5.0 (from v0.4.x)
 
 ### The REST error body
