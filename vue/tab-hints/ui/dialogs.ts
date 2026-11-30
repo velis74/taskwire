@@ -1,5 +1,5 @@
 import { Action } from '@dynamicforms/vuetify-inputs';
-import { modal } from '@dynamicforms/vuetify-modal-form-kit';
+import { type CloseablePromise, modal } from '@dynamicforms/vuetify-modal-form-kit';
 import { onScopeDispose } from 'vue';
 
 import type { Taskwire } from '../../client/taskwire';
@@ -9,6 +9,9 @@ import { defaultTranslate, type Translate } from '../../ui/translate';
 import type { DialogRequest } from '../../wire/wire';
 import { DialogPresenter } from '../base/dialog-presenter';
 import type { Timers } from '../base/tab-hints';
+
+/** The value a withdrawn question's dialog settles with; it names no button. */
+const WITHDRAWN = '';
 
 /** What `useTaskwireDialogs` is configured with. Every field has a default. */
 export interface DialogAdapterOptions {
@@ -37,7 +40,7 @@ export function useTaskwireDialogs(options: DialogAdapterOptions = {}): { stop: 
   const translate = options.translate ?? defaultTranslate;
   const components = options.components ?? {};
 
-  const present = (operation: Operation<unknown>, dialog: DialogRequest): Promise<string> => {
+  const open = (operation: Operation<unknown>, dialog: DialogRequest): CloseablePromise<string> => {
     // A DialogRequest carries no title or text (§3.4); the wording is on the progress document.
     const title = translate(operation.title, dialog.dialogId);
     const componentName = components[dialog.dialogId];
@@ -54,6 +57,15 @@ export function useTaskwireDialogs(options: DialogAdapterOptions = {}): { stop: 
         ]),
       ),
     });
+  };
+
+  const present = (operation: Operation<unknown>, dialog: DialogRequest, withdrawn: AbortSignal): Promise<string> => {
+    const shown = open(operation, dialog);
+    // `close` settles with no declared button, so the withdrawn question is not answered.
+    const close = (): void => shown.close(WITHDRAWN);
+    if (withdrawn.aborted) close();
+    else withdrawn.addEventListener('abort', close, { once: true });
+    return shown;
   };
 
   const presenter = new DialogPresenter({ client: options.client ?? use_taskwire(), present, timers: options.timers });

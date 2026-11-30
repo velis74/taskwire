@@ -90,8 +90,12 @@ presents only if the question is still open. `dialogId` maps to a component exac
 `Result.kind` does, and an unmapped question falls back to a plain message dialog carrying the
 declared buttons.
 
+A question that leaves `open` while it is on screen - answered in another tab, cancelled, or
+withdrawn when the operation ends - closes its dialog.
+
 Without Vuetify, `DialogPresenter` from the core package runs the same rules and takes the rendering
-as a `present(operation, dialog)` callback that resolves with the chosen button id.
+as a `present(operation, dialog, withdrawn)` callback that resolves with the chosen button id and
+closes the dialog when the `withdrawn` signal aborts.
 
 ## Buttons and inputs
 

@@ -179,24 +179,20 @@ function settle(button: string | null): void {
 
 /**
  * Puts the question in the scrim and settles with the chosen button. `DialogPresenter` decides which
- * question, in which tab and when (TW-TAB-003), and sends the answer.
+ * question, in which tab and when (TW-TAB-003), sends the answer, and aborts `withdrawn` when the
+ * question is answered in another tab, withdrawn or replaced by the operation's next one (TW-DLG-016).
  */
-const present: PresentDialog = (_operation, dialog) =>
+const present: PresentDialog = (_operation, dialog, withdrawn) =>
   new Promise((resolve) => {
     settle(null);
     pending = resolve;
     asking.value = dialog.id;
+    withdrawn.addEventListener('abort', () => {
+      if (pending === resolve) settle(null);
+    });
   });
 
 let plainDialogs: DialogPresenter | null = new DialogPresenter({ client: tw, present });
-
-// Close the scrim when its dialog id is no longer open: answered in another tab, withdrawn
-// (TW-DLG-016), or replaced by the operation's next question.
-onScopeDispose(
-  tw.onRegisterChange(() => {
-    if (asking.value !== null && openDialogFor(asking.value) === null) settle(null);
-  }),
-);
 
 /**
  * The open question with its `params` as label/value rows. `params` is free-form (TW-TXT-003), and

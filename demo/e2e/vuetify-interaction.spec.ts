@@ -94,6 +94,20 @@ test('only a declared button answers: Escape and a click outside leave the quest
   await expect(first).toBeHidden();
 });
 
+test('a question the job gives up on closes its dialog unanswered', async ({ page }) => {
+  await openInVuetifyMode(page);
+  await startJob(page, 'Release settlement file');
+
+  const question = dialogWith(page, 'Releasing the settlement file');
+  await expect(question).toBeVisible({ timeout: 15_000 });
+  await expect(question.getByRole('button', { name: 'Release now' })).toBeVisible();
+
+  // The job waits 15 s for an answer, then ends `failed` and withdraws the question.
+  await expect(question).toBeHidden({ timeout: 25_000 });
+  await expect(page.locator('.v-overlay--active')).toHaveCount(0);
+  await expect(page.getByText('Settlement file:')).toHaveCount(0);
+});
+
 test('TaskwireFooter draws the selected operation and leaves with the Vuetify mode', async ({ page }) => {
   await openInVuetifyMode(page);
   await startJob(page, 'Export blotter');

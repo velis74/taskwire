@@ -13,6 +13,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `taskwire/vuetify` runs on Vuetify 4: the optional npm peers are `vuetify` ^4.3.5, `@dynamicforms/vuetify-inputs`
   `>=0.17.0 <0.18` and `@dynamicforms/vuetify-modal-form-kit` ^0.12.0. Vuetify 3 is not supported.
 
+### Fixed
+
+- `useTaskwireDialogs` closes a question's dialog when the question leaves `open` while it is on screen: answered in
+  another tab, cancelled, or withdrawn when the operation ends (TW-DLG-016). The dialog of a job that gave up waiting
+  stayed open. `DialogPresenter` passes `present` a third argument, an `AbortSignal` that aborts when the question
+  leaves `open`; what `present` then settles with answers nothing.
+
 ## [0.5.3] - 2026-11-26
 
 ### Changed

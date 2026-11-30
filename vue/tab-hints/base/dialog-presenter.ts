@@ -8,8 +8,16 @@ import { DialogAdoption, type Timers } from './tab-hints';
 /**
  * Puts one question on screen and settles with the id of the button chosen, or with `null` when the
  * user closed it without choosing. A rejection reads as `null`.
+ *
+ * `withdrawn` aborts when the question leaves `open` - answered in another tab, cancelled, or withdrawn
+ * by the operation's terminal write - or leaves the register (TW-DLG-016); the dialog then closes and
+ * settles with `null`.
  */
-export type PresentDialog = (operation: Operation<unknown>, dialog: DialogRequest) => Promise<string | null>;
+export type PresentDialog = (
+  operation: Operation<unknown>,
+  dialog: DialogRequest,
+  withdrawn: AbortSignal,
+) => Promise<string | null>;
 
 /** What `DialogPresenter` is configured with. */
 export interface DialogPresenterOptions {
@@ -29,7 +37,8 @@ export interface DialogPresenterOptions {
  * Runs `DialogAdoption` twice - immediate for operations whose `startedHere` holds, deferred by
  * `dialogAdoptDelay` for the rest (TW-TAB-003) - over every register change, so a dialog first seen
  * in a register read starts the same timer as one that arrived on a push (TW-TAB-004). A dialog
- * already on screen is not presented again on a re-poll.
+ * already on screen is not presented again on a re-poll; one whose question leaves `open` gets its
+ * `withdrawn` signal aborted (TW-DLG-016).
  *
  * One instance per tab: two instances present each question twice, because the adoption rule
  * de-duplicates per instance.
@@ -39,6 +48,9 @@ export class DialogPresenter {
 
   /** Every dialog id currently on screen. */
   private readonly presenting = new Set<string>();
+
+  /** Aborts the `withdrawn` signal of each dialog id `present` is showing. */
+  private readonly shown = new Map<string, AbortController>();
 
   private readonly elsewhere: DialogAdoption;
 
@@ -62,6 +74,9 @@ export class DialogPresenter {
     this.here = adoption(true);
 
     this.stop = options.client.onRegisterChange((operations) => {
+      for (const [id, controller] of this.shown) {
+        if (this.openDialogFor(id) === null) controller.abort();
+      }
       for (const operation of operations) {
         const dialog = operation.dialog;
         if (dialog === null) continue;
@@ -92,11 +107,19 @@ export class DialogPresenter {
     if (found === null) return;
     const { operation, dialog } = found;
 
+    const controller = new AbortController();
+    this.shown.set(id, controller);
     let chosen: string | null;
     try {
-      chosen = await this.options.present(operation, dialog);
+      chosen = await this.options.present(operation, dialog, controller.signal);
     } catch {
       chosen = null;
+    } finally {
+      this.shown.delete(id);
+    }
+    if (controller.signal.aborted) {
+      this.presenting.delete(id);
+      return;
     }
     // A result that names no declared button is not an answer; the question stays open (TW-DLG-007).
     if (!dialog.buttons.some((button) => button.id === chosen)) {

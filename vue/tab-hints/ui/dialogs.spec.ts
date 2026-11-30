@@ -48,7 +48,39 @@ afterEach(() => {
 });
 
 describe('useTaskwireDialogs without a mapped component', () => {
-  function questionFor(replies: string[]): { client: Taskwire; operation: Operation<unknown> } {
+  const snapshot = (rev: number, state: 'running' | 'failed', dialogState: 'open' | 'cancelled') => ({
+    rev,
+    progress: {
+      state,
+      percent: null,
+      title: { text: 'Import' },
+      label: { text: 'Overwrite the existing rows?' },
+      data: {},
+      error: null,
+      result: null,
+      resultKind: null,
+      originSession: 'ns',
+      originConnection: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    dialogs: [
+      {
+        id: 'd1',
+        dialogId: 'acme.overwrite',
+        buttons: [{ id: 'overwrite', label: { text: 'Overwrite' } }, { id: 'skip' }],
+        inputs: [],
+        state: dialogState,
+        createdAt: '2026-01-01T00:00:01.000Z',
+      },
+    ],
+  });
+
+  function questionFor(replies: string[]): {
+    client: Taskwire;
+    operation: Operation<unknown>;
+    change: (operations: Operation<unknown>[]) => void;
+  } {
     const noop = (): undefined => undefined;
     const host: OperationHost = {
       release: noop,
@@ -65,41 +97,21 @@ describe('useTaskwireDialogs without a mapped component', () => {
       dismiss: async () => undefined,
     };
     const operation = new Operation({ token: 'op', host, startedHere: true });
-    operation.applySnapshot({
-      rev: 1,
-      progress: {
-        state: 'running',
-        percent: null,
-        title: { text: 'Import' },
-        label: { text: 'Overwrite the existing rows?' },
-        data: {},
-        error: null,
-        result: null,
-        resultKind: null,
-        originSession: 'ns',
-        originConnection: null,
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      },
-      dialogs: [
-        {
-          id: 'd1',
-          dialogId: 'acme.overwrite',
-          buttons: [{ id: 'overwrite', label: { text: 'Overwrite' } }, { id: 'skip' }],
-          inputs: [],
-          state: 'open',
-          createdAt: '2026-01-01T00:00:01.000Z',
-        },
-      ],
-    });
+    operation.applySnapshot(snapshot(1, 'running', 'open'));
+    let listener: (operations: Operation<unknown>[]) => void = () => undefined;
     const client = {
       register: [operation],
       onRegisterChange: (callback: (operations: Operation<unknown>[]) => void) => {
+        listener = callback;
         callback([operation]);
         return () => undefined;
       },
     };
-    return { client: client as unknown as Taskwire, operation };
+    const change = (operations: Operation<unknown>[]): void => {
+      client.register = operations;
+      listener(operations);
+    };
+    return { client: client as unknown as Taskwire, operation, change };
   }
 
   it('states the buttons as Action instances and answers with the chosen one', async () => {
@@ -122,6 +134,45 @@ describe('useTaskwireDialogs without a mapped component', () => {
     kit.messages[0].resolve('close');
     await vi.advanceTimersByTimeAsync(0);
     expect(replies).toEqual([]);
+    stop();
+  });
+
+  it('closes the dialog without an answer when the operation withdraws the question (TW-DLG-016)', async () => {
+    const replies: string[] = [];
+    const { client, operation, change } = questionFor(replies);
+    const { stop } = useTaskwireDialogs({ client });
+    expect(kit.messages).toHaveLength(1);
+
+    operation.applySnapshot(snapshot(2, 'failed', 'cancelled'));
+    change([operation]);
+
+    expect(kit.messages[0].close).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(replies).toEqual([]);
+    stop();
+  });
+
+  it('closes the dialog when its operation leaves the register', async () => {
+    const replies: string[] = [];
+    const { client, change } = questionFor(replies);
+    const { stop } = useTaskwireDialogs({ client });
+
+    change([]);
+
+    expect(kit.messages[0].close).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(replies).toEqual([]);
+    stop();
+  });
+
+  it('leaves the dialog open while its question stays open', () => {
+    const { client, operation, change } = questionFor([]);
+    const { stop } = useTaskwireDialogs({ client });
+
+    change([operation]);
+
+    expect(kit.messages).toHaveLength(1);
+    expect(kit.messages[0].close).not.toHaveBeenCalled();
     stop();
   });
 });
