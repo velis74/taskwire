@@ -22,6 +22,8 @@
  * loss they resume on the base rung (`PollLadder.resume()`). Every loop performs its first read even
  * while suspended, because a transport delivers only changes; a token this page minted is the
  * exception (TW-TS-007).
+ *
+ * The ladder is the same algorithm as `vue/events/poll.ts` in dynamicforms/fastapi-viewsets; a change goes into both.
  */
 
 import { ACTIVE_STATES, openDialogs, type Register, type Snapshot } from '../wire/wire';
