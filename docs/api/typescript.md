@@ -436,8 +436,9 @@ every open question of `client.register` and answers through `operation.answer()
 `present(operation, dialog, withdrawn)` puts one question on screen and resolves with the chosen
 button id; any value that is not a declared button id, `null` or a rejection included, answers
 nothing and leaves the question open. `withdrawn` is an `AbortSignal` that aborts when the question
-leaves `open` - answered in another tab, cancelled, or withdrawn by the operation's end - and
-`present` then closes the dialog; whatever it settles with answers nothing. A question already on
+leaves `open` - answered in another tab, cancelled, or withdrawn by the operation's end -, when it is
+no longer its operation's oldest open question, or when the operation leaves the register; `present`
+then closes the dialog; whatever it settles with answers nothing. A question already on
 screen is not presented again.
 `dialogAdoptDelay` defaults to `taskwireConfig().dialogAdoptDelay`. `dispose()` stops it.
 `useTaskwireDialogs` is a `DialogPresenter` whose `present` is the modal kit.

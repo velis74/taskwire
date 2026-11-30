@@ -10,8 +10,8 @@ import { DialogAdoption, type Timers } from './tab-hints';
  * user closed it without choosing. A rejection reads as `null`.
  *
  * `withdrawn` aborts when the question leaves `open` - answered in another tab, cancelled, or withdrawn
- * by the operation's terminal write - or leaves the register (TW-DLG-016); the dialog then closes and
- * settles with `null`.
+ * by the operation's terminal write - or leaves the register (TW-DLG-016); the dialog then closes,
+ * and what it settles with answers nothing.
  */
 export type PresentDialog = (
   operation: Operation<unknown>,

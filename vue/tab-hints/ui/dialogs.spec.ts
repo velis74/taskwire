@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Taskwire } from '../../client/taskwire';
 import { Operation, type OperationHost } from '../../operation/base/operation';
 import { useTaskwireDialogs } from '../../vuetify';
+import { DialogPresenter } from '../base/dialog-presenter';
 
 interface OpenDialog {
   title: string;
@@ -163,6 +164,31 @@ describe('useTaskwireDialogs without a mapped component', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(replies).toEqual([]);
     stop();
+  });
+
+  it('answers nothing when present settles with a declared button after withdrawn aborted', async () => {
+    const replies: string[] = [];
+    const { client, change } = questionFor(replies);
+    let signal: AbortSignal | undefined;
+    let settle: (value: string) => void = () => undefined;
+    const presenter = new DialogPresenter({
+      client,
+      present: (_operation, _dialog, withdrawn) => {
+        signal = withdrawn;
+        return new Promise<string>((done) => {
+          settle = done;
+        });
+      },
+    });
+    expect(signal?.aborted).toBe(false);
+
+    change([]);
+    expect(signal?.aborted).toBe(true);
+
+    settle('overwrite');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(replies).toEqual([]);
+    presenter.dispose();
   });
 
   it('leaves the dialog open while its question stays open', () => {

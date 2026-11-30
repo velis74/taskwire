@@ -18,7 +18,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `useTaskwireDialogs` closes a question's dialog when the question leaves `open` while it is on screen: answered in
   another tab, cancelled, or withdrawn when the operation ends (TW-DLG-016). The dialog of a job that gave up waiting
   stayed open. `DialogPresenter` passes `present` a third argument, an `AbortSignal` that aborts when the question
-  leaves `open`; what `present` then settles with answers nothing.
+  leaves `open`; what `present` then settles with answers nothing. Code that calls a `PresentDialog` value itself
+  must pass the third argument `withdrawn`; a `present` implementation with two parameters still works.
 
 ## [0.5.3] - 2026-11-26
 

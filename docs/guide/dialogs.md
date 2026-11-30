@@ -91,11 +91,12 @@ presents only if the question is still open. `dialogId` maps to a component exac
 declared buttons.
 
 A question that leaves `open` while it is on screen - answered in another tab, cancelled, or
-withdrawn when the operation ends - closes its dialog.
+withdrawn when the operation ends - closes its dialog. So does a question that is no longer its
+operation's oldest open question, and one whose operation leaves the register.
 
 Without Vuetify, `DialogPresenter` from the core package runs the same rules and takes the rendering
 as a `present(operation, dialog, withdrawn)` callback that resolves with the chosen button id and
-closes the dialog when the `withdrawn` signal aborts.
+closes the dialog when the `withdrawn` signal aborts. The signal aborts in every case above.
 
 ## Buttons and inputs
 
