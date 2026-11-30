@@ -1,3 +1,6 @@
+import { readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
@@ -8,6 +11,15 @@ import { defineConfig } from 'vite';
 const forwardingDomain = process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN;
 // Set in the dev container, where `localhost` resolves to `::1` only and `demo.py` prints `127.0.0.1`.
 const listenOnAllInterfaces = Boolean(process.env.TASKWIRE_DEMO_VITE_HOST);
+// The ports `demo.py` uses unless set; the browser e2e suite sets both.
+const clientPort = Number(process.env.TASKWIRE_DEMO_CLIENT_PORT ?? 5174);
+const serverPort = Number(process.env.TASKWIRE_DEMO_PORT ?? 8030);
+
+// every vuetify/components/<Name> entry point
+const vuetifyComponentsDir = join(dirname(createRequire(import.meta.url).resolve('vuetify')), 'components');
+const vuetifyComponentEntries = readdirSync(vuetifyComponentsDir, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => `vuetify/components/${entry.name}`);
 
 export default defineConfig({
   plugins: [vue()],
@@ -21,18 +33,23 @@ export default defineConfig({
       taskwire: fileURLToPath(new URL('../../vue/index.ts', import.meta.url)),
     },
   },
+  optimizeDeps: {
+    // all of Vuetify in one pre-bundle: a module served outside it has its own overlay stack in dev, and a menu
+    // opened in a dialog then renders behind the dialog
+    include: ['vuetify', 'vuetify/components', 'vuetify/directives', ...vuetifyComponentEntries],
+  },
   server: {
-    port: 5174,
-    // demo.py prints 5174; fail instead of moving to another port.
+    port: clientPort,
+    // demo.py prints the port; fail instead of moving to another one.
     strictPort: true,
     ...((listenOnAllInterfaces || forwardingDomain) && { host: true }),
     allowedHosts: forwardingDomain ? [`.${forwardingDomain}`] : undefined,
     proxy: {
       // One origin for both halves: no CORS, and the session cookie is first-party.
-      '/taskwire': { target: 'http://127.0.0.1:8030', changeOrigin: false },
-      '/demo': { target: 'http://127.0.0.1:8030', changeOrigin: false },
+      '/taskwire': { target: `http://127.0.0.1:${serverPort}`, changeOrigin: false },
+      '/demo': { target: `http://127.0.0.1:${serverPort}`, changeOrigin: false },
       // A `SameSite=lax` cookie is not sent on a cross-site WebSocket upgrade, so the socket is proxied too.
-      '/ws': { target: 'ws://127.0.0.1:8030', ws: true, changeOrigin: false },
+      '/ws': { target: `ws://127.0.0.1:${serverPort}`, ws: true, changeOrigin: false },
     },
   },
 });

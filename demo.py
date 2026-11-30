@@ -5,7 +5,8 @@
     uv run python demo.py
 
 The server listens on 127.0.0.1:8030 (override with `TASKWIRE_DEMO_PORT`) and the Vite dev server on
-5174, which proxies `/taskwire`, `/demo` and `/ws` to it, so both halves share one origin.
+5174 (override with `TASKWIRE_DEMO_CLIENT_PORT`), which proxies `/taskwire`, `/demo` and `/ws` to it, so both
+halves share one origin.
 
 The page switches between HTTP and the WebSocket transport at runtime; `demo/server/jobs.py` is the
 same for both.
@@ -32,7 +33,7 @@ CLIENT = HERE / "demo" / "client"
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("TASKWIRE_DEMO_PORT", "8030"))
-CLIENT_PORT = 5174
+CLIENT_PORT = int(os.environ.get("TASKWIRE_DEMO_CLIENT_PORT", "5174"))
 
 REQUIRED_IMPORTS = (
     ("fastapi", "the demo server is a FastAPI app"),
@@ -97,7 +98,7 @@ def main() -> None:
     import uvicorn
 
     # Vite runs in a session of its own and does not receive this process's SIGTERM; raising
-    # KeyboardInterrupt on it runs the `finally` that stops Vite, so port 5174 is not left bound.
+    # KeyboardInterrupt on it runs the `finally` that stops Vite, so its port is not left bound.
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
 
     client: subprocess.Popen | None = None

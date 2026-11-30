@@ -401,12 +401,13 @@ function resultText(entry: Operation<unknown>): string | null {
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink);
   font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-/* `v-app` ships its own background and font; this page's theme is the one on `body` above. */
-.v-application, .v-application .v-application__wrap { background: transparent !important; }
-.v-application { font: inherit !important; color: inherit !important; }
+/* `v-app` ships its own background and font; this page's theme is the one on `body` above. Vuetify's styles are in
+   cascade layers, so these unlayered rules override them. */
+.v-application, .v-application .v-application__wrap { background: transparent; }
+.v-application { font: inherit; color: inherit; }
 main { max-width: 60rem; margin: 0 auto; padding: 2rem 1.25rem 5rem; }
 h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
-h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+h2 { margin: 0; font-size: 1rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .lede { color: var(--muted); margin: 0 0 1.75rem; max-width: 46rem; }
 
 .wire { display: flex; gap: .5rem; align-items: center; margin-bottom: 1.25rem; }
