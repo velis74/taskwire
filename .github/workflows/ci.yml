@@ -51,10 +51,26 @@ jobs:
       - run: npm run build -w demo/client
       - run: npm run docs:build
 
+  # the demo page in a browser: the Vuetify dialogs and TaskwireFooter
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: uv sync --locked
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
   # the required status check: fails when any other job of this workflow failed or was cancelled
   all-green:
     if: always()
-    needs: [python, node]
+    needs: [python, node, e2e]
     permissions: {}
     runs-on: ubuntu-latest
     steps:

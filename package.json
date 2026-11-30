@@ -82,6 +82,7 @@
   "scripts": {
     "build": "vite build",
     "test": "vitest run --coverage",
+    "test:e2e": "playwright test",
     "lint": "node scripts/lint.mjs",
     "docs:dev": "npm run docs:dev -w docs",
     "docs:build": "npm run docs:build -w docs",
@@ -131,6 +132,7 @@
     "@dynamicforms/fastapi-viewsets": "^0.16.3",
     "@dynamicforms/vuetify-inputs": "^0.16.4",
     "@dynamicforms/vuetify-modal-form-kit": "^0.11.2",
+    "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.11",
     "@vitejs/plugin-vue": "^6.0.11",
     "@vitest/coverage-v8": "^5",

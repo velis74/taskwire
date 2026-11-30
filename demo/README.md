@@ -47,6 +47,14 @@ whether they agreed.
 Neither `pytest -q` nor `npx vitest run` collects it. It runs the built client against the real
 server, where the test suites fake one end.
 
+```bash
+npm run test:e2e                    # Playwright, the page in a browser
+```
+
+The browser suite (`e2e/vuetify-interaction.spec.ts`) starts the server and the Vite dev server on ports of its own
+(`E2E_SERVER_PORT`, default 8214, and `E2E_PORT`, default 5214) and drives the page in the Dialogs mode *Vuetify*:
+questions in the modal kit's dialog answered with a click and with the keyboard, and `TaskwireFooter`.
+
 ## What to try
 
 | | |
@@ -72,9 +80,10 @@ demo/server/          FastAPI: the viewset registration, the socket, the jobs, t
   market.py           deterministic positions and trades; nothing touches a network
 demo/client/          Vue 3 + Vite
   src/App.vue         the page: the wire switch, buttons, the register, the question
-demo/e2e/             the end-to-end check, run by neither test runner
-  run_e2e.py          starts the server, runs both halves, stops it
+demo/e2e/             the end-to-end check and the browser suite
+  run_e2e.py          starts the server, runs both halves, stops it; run by neither test runner
   drive_client.mjs    the shipped dist/ against the live server, over both wires
+  *.spec.ts           the Playwright suite (`npm run test:e2e`, `playwright.config.ts`)
 live_socket_check.py  the protocol over a real socket: envelopes asserted as documents
 demo_test.py          the demo driven the way the browser drives it
 ```

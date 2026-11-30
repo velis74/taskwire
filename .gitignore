@@ -17,6 +17,10 @@ node_modules/
 *.tsbuildinfo
 coverage/
 
+# Playwright
+test-results/
+playwright-report/
+
 # VitePress
 docs/.vitepress/cache/
 docs/.vitepress/dist/

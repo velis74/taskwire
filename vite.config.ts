@@ -76,6 +76,8 @@ export default defineConfig({
   },
   test: {
     coverage: { provider: 'v8', include: ['vue/**/*'], exclude: ['vue/*.ts', 'vue/test-helpers/**'] },
+    // The demo's browser suite runs under Playwright.
+    include: ['vue/**/*.spec.ts'],
     globals: true,
     environment: 'jsdom',
     // `@dynamicforms/vuetify-inputs` imports Vuetify's components, whose CSS Node cannot load.
