@@ -8,10 +8,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.5.4] - 2026-11-30
 
+### Added
+
+- A call stays alive while its operation runs (TW-TS-026): a `CallSource` may have `alive(key, waiting)`, and
+  `tw.busy` follows every call of such a source whose key is a UUID once it is older than `progressUi.delay`
+  (250 ms under `progressUi: false`), background calls included and out of `tw.operations`, and passes each change of
+  its operation while it runs to `alive()`; `waiting` is true while the operation is `waiting_input`.
+  `viewsetCallSource()` forwards these signs of life to fastapi-viewsets' `attachCallLiveness`, so a proxy call whose
+  action runs longer than `repeat.withinMs` and keeps reporting progress resolves with its answer, and a call whose
+  operation stops reporting rejects about `withinMs` after its last report.
+
 ### Changed
 
 - `taskwire/vuetify` runs on Vuetify 4: the optional npm peers are `vuetify` ^4.3.5, `@dynamicforms/vuetify-inputs`
   `>=0.17.0 <0.18` and `@dynamicforms/vuetify-modal-form-kit` ^0.12.0. Vuetify 3 is not supported.
+- The optional npm peer dependency `@dynamicforms/fastapi-viewsets` is `>=0.16.5 <0.17`, and the `viewsets` and
+  `muxws` extras require `dynamicforms-fastapi-viewsets>=0.16.5`.
 
 ### Fixed
 

@@ -445,7 +445,7 @@ wheels = [
 
 [[package]]
 name = "dynamicforms-fastapi-viewsets"
-version = "0.16.3"
+version = "0.16.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi", version = "0.162.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -453,9 +453,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5d/58/b7ee6a1ba994d84490fcefe491aebc1e89890857dca4fd2be16e0198342e/dynamicforms_fastapi_viewsets-0.16.3.tar.gz", hash = "sha256:bfb97232de3e3f5d60f103e68c218692bbd885771697e1192a5676055fc7cbae", size = 165790, upload-time = "2026-11-23T10:27:52.779Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/40/71/f8b59a48ea40fae2a8f48688ed2fb01c98b4cd4a1e9cb59305a0e3850e14/dynamicforms_fastapi_viewsets-0.16.5.tar.gz", hash = "sha256:d318a21ec7009ed36b0cabaecb1b7807222f26091ef17fb3a23492ecaf0a0c41", size = 168238, upload-time = "2026-11-30T17:44:16.852Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/41/72/749fbdf1dbbf3f422377ba742bd249e50e9991a3ee3e64ed1851d75263e5/dynamicforms_fastapi_viewsets-0.16.3-py3-none-any.whl", hash = "sha256:835ce25cfe1caf78f44b8d6c577f978a2d3f1b8df0573f9ffe29c4d19aa9d90b", size = 197799, upload-time = "2026-11-23T10:27:51.394Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/a2/dd4111d371156a7af266ea96e277222cdd5f6e2199bd57b1a2db04e75f71/dynamicforms_fastapi_viewsets-0.16.5-py3-none-any.whl", hash = "sha256:25e81faf7baf9b19439fbde7efa90a4ebac4bcf421aff7f45e2c107d913331e9", size = 200659, upload-time = "2026-11-30T17:44:15.062Z" },
 ]
 
 [package.optional-dependencies]
@@ -1234,8 +1234,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "celery", marker = "extra == 'celery'", specifier = ">=5.3" },
-    { name = "dynamicforms-fastapi-viewsets", marker = "extra == 'viewsets'", specifier = ">=0.15.3" },
-    { name = "dynamicforms-fastapi-viewsets", extras = ["muxws"], marker = "extra == 'muxws'", specifier = ">=0.15.3" },
+    { name = "dynamicforms-fastapi-viewsets", marker = "extra == 'viewsets'", specifier = ">=0.16.5" },
+    { name = "dynamicforms-fastapi-viewsets", extras = ["muxws"], marker = "extra == 'muxws'", specifier = ">=0.16.5" },
     { name = "fastapi", marker = "extra == 'fastapi'", specifier = ">=0.100" },
     { name = "muxws", marker = "extra == 'muxws'", specifier = ">=0.4.1" },
     { name = "nest-asyncio", marker = "extra == 'celery'", specifier = ">=1.6" },

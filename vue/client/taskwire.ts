@@ -110,8 +110,8 @@ export class Taskwire implements OperationHost, RegisterClient {
     this.registerState = new RegisterState(this);
     this.busyCalls = new BusyCalls({
       uiPolicy: () => taskwireConfig(),
-      followBusyCall: (call, onChange) => {
-        const stop = this.trackCall(call, onChange);
+      followBusyCall: (call, onChange, visible) => {
+        const stop = this.trackCall(call, onChange, visible ? {} : { progressUi: false });
         return { operation: this.handles.get(call.key as string) as Operation<unknown>, stop };
       },
     });

@@ -175,19 +175,27 @@ tw.busy;      // { visible, unreachable, calls, percent, label }
 | `unreachable` | `attempts >= unreachableAfter` |
 | `operation` | the handle `trackCall()` would follow it with when `key` is a UUID, else `null` |
 
-A `CallSource` is `{ subscribe(listener): () => void; retryNow?(): void }`, and `listener` receives
-`CallEvent`s: `{ type: 'start', key, background }`, `{ type: 'retry', key, failure, attempt,
+A `CallSource` is `{ subscribe(listener): () => void; retryNow?(): void; alive?(key, waiting): void }`,
+and `listener` receives `CallEvent`s: `{ type: 'start', key, background }`, `{ type: 'retry', key, failure, attempt,
 delayMs }`, `{ type: 'settle', key, ok }` — the shape of fastapi-viewsets' `CallEvent`, declared in
 the core. A key started by several sources is one call; it leaves when every source has settled it
 and is background when any of them reported it so. Detaching a source removes the calls it has not
 settled. A state is a new frozen object on every change.
 
+A source with `alive()` hears from the operations of the calls it started: once such a call is older
+than `progressUi.delay` (250 ms under `progressUi: false`) and its key is a UUID, it is followed,
+background calls included and out of `tw.operations`, and each change of its operation while it is
+neither terminal nor closed calls `alive(key, waiting)`, `waiting` true while the operation is
+`waiting_input`. The first change after a `waiting` signal passes `false`, also when the operation
+has ended.
+
 `axiosCallSource(http)` reports `start` and `settle` for every request of `http`, under its
 `Idempotency-Key`, else its `X-Taskwire-Token`, else the token `run()` has bound, else an `axios-<n>`
 id that is never followed; a request config with `background: true` is a background call.
 `viewsetCallSource()` (`taskwire/fastapi-viewsets`) wraps fastapi-viewsets' `onCallActivity` and
-`retryNow`. Wiring, the dialog and worked examples: [Handling long-running
-requests](../guide/long-running-requests.md).
+`retryNow`, and while attached passes `alive()` to fastapi-viewsets as a `CallLivenessSource`
+(`attachCallLiveness`): each sign of life restarts the call's repeat window and REST attempt timeout.
+Wiring, the dialog and worked examples: [Handling long-running requests](../guide/long-running-requests.md).
 
 ## Settings
 

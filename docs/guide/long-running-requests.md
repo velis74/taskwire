@@ -222,6 +222,27 @@ answered without running the action again, so the operation taskwire follows sta
 attempt started. Without `Idempotency` a repeat runs the action again; such a deployment sets
 `repeat: { withinMs: 0 }` on its proxies and gets no `unreachable` from them.
 
+### A call stays alive while its operation runs
+
+`viewsetCallSource()` is also a call-liveness source of fastapi-viewsets (`attachCallLiveness`).
+Once a call whose key is a UUID is older than `progressUi.delay` (250 ms under `progressUi: false`),
+taskwire follows the operation tracked under its key, background calls included, and passes every
+change of that operation while it runs to the proxy as a sign of life. Each one restarts the call's
+`repeat.withinMs` window and the idle timeout (`attemptTimeoutMs`) of its current REST attempt; over
+muxws an attempt that reaches `timeoutMs` is repeated and attached to the running action. While the
+operation is `waiting_input` the window does not run out, and it counts again from the first change
+after the answer.
+
+- An action that runs longer than `withinMs` and reports progress at least once per `withinMs`
+  resolves with its answer.
+- A call whose operation stops reporting rejects with the first attempt that ends without an answer
+  `withinMs` or more after the last report the page saw: within `attemptTimeoutMs` of that over REST.
+- A call followed only for this does not enter `tw.operations`. A call issued inside `tw.run()` is
+  tracked under `run()`'s token, not its key, and is not kept alive this way.
+
+A report reaches the page through the transport taskwire uses: a push, or the polling ladder, whose
+ceiling is 5 s. A `withinMs` below that ceiling can run out between two reports the page reads.
+
 List `Idempotency` before `TaskwireMiddleware` in `viewsets_command_middleware`. See
 [Idempotency in fastapi-viewsets](https://docs.velis.si/dynamicforms/fastapi-viewsets/guide/idempotency)
 for the repeat rules, the delays and `RequestOptions.key`.

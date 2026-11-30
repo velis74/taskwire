@@ -1148,7 +1148,7 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   | the Celery worker entry (`TW-CELERY-*`) | the `/vue`, `/vuetify` and `/fastapi-viewsets` subpaths |
   | the FastAPI / ASGI adapters (TW-REST-001) | `tw.register`, `tw.aggregate`, `tw.selected`, `tw.operations` |
   | `MuxwsTransport`'s and `ViewsetEventsTransport`'s server side (`TW-WS-*`, `TW-EVT-*`) | the tab-hint rules (`TW-TAB-*`) |
-  | the ambient reporter proxy (`TW-AMB-*`, see TW-SYM-004) | `tw.busy` and the call sources (TW-TS-022..TW-TS-025) |
+  | the ambient reporter proxy (`TW-AMB-*`, see TW-SYM-004) | `tw.busy` and the call sources (TW-TS-022..TW-TS-026) |
   | the fastapi-viewsets call-tracking adapter, `TaskwireMiddleware` (TW-CALL-101..103, TW-CALL-105) | — |
 
   Tracked calls (TW-CALL-001..010) exist in both; TW-CALL-104 binds the ASGI and WSGI adapters in
@@ -1992,6 +1992,15 @@ function use_register(options?: TaskwireOptions):
   import `taskwire/muxws`. Besides it, only `taskwire/muxws` and the module holding `MuxwsCalls`,
   which both import, import `@dynamicforms/fastapi-viewsets`. Tests:
   `busy.spec.ts::viewsetCallSource`, `viewset-events.spec.ts`.
+- **TW-TS-026** **A call MUST stay alive while its operation runs.** `BusyCalls` MUST follow every call
+  whose key is a UUID once it is older than `progressUi.delay` (250 ms under `progressUi: false`) when
+  a source that started it has `alive()`, background calls included, and MUST pass each change of
+  that operation while it is neither terminal nor closed to `alive(key, waiting)` of every such
+  source, `waiting` true while the operation is `waiting_input`; the first change after a `waiting`
+  signal passes `waiting` false, also when the operation has ended or closed. A call followed only
+  for `alive()` MUST NOT enter `tw.operations`. `viewsetCallSource()` MUST forward `alive()` to
+  fastapi-viewsets through `attachCallLiveness` while it is attached. Tests:
+  `busy.spec.ts::call liveness`, `demo/e2e/drive_client.mjs` phase `call keepalive`.
 
 ### 5.6 Shipped deliverables
 
