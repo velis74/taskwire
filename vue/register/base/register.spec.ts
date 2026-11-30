@@ -597,7 +597,7 @@ describe('tw.operations (§4.3, TW-REG-021)', () => {
     expect(tokensOf(tw.operations)).toEqual([first.token]);
 
     // Through the client: a lingering row is a closed handle, and `Operation.close()` drops its host,
-    // so `first.hide()` reaches nothing (see GAPS.md).
+    // so `first.hide()` reaches nothing.
     tw.hide(first.token);
     expect(tw.operations).toEqual([]);
     await vi.advanceTimersByTimeAsync(20_000);
