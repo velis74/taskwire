@@ -422,8 +422,9 @@ export class Operation<T> implements PromiseLike<T> {
     if (snapshot.rev <= this.#rev) return false;
     this.#rev = snapshot.rev;
     this.#progress = snapshot.progress;
-    // Dialogs are applied by id, not gated by `rev` (TW-REV-006, TW-INV-004).
-    if (snapshot.dialogs !== undefined) this.#dialogs = [...snapshot.dialogs];
+    // Dialogs are applied by id, not gated by `rev` (TW-REV-006, TW-INV-004), and never reopened
+    // (TW-REV-007): a read sent before this client's answer landed still carries the question open.
+    if (snapshot.dialogs !== undefined) this.#dialogs = snapshot.dialogs.map((dialog) => this.#monotonic(dialog));
     // A terminal state settles every open dialog to `cancelled` (TW-CANCEL-011, TW-DLG-016); no
     // `dialog.close` is published for a withdrawal.
     if (isTerminal(snapshot.progress)) this.#withdrawOpenDialogs();
@@ -449,10 +450,16 @@ export class Operation<T> implements PromiseLike<T> {
    */
   applyDialog(dialog: DialogRequest): void {
     if (this.#closed) return;
-    const existing = this.#dialogs.find((candidate) => candidate.id === dialog.id);
-    if (existing !== undefined && existing.state !== 'open' && dialog.state === 'open') return;
+    if (this.#monotonic(dialog) !== dialog) return;
     this.#dialogs = [...this.#dialogs.filter((candidate) => candidate.id !== dialog.id), dialog];
     this.#notify();
+  }
+
+  /** `dialog`, or the settled dialog this handle holds under its id when `dialog` is `open` (TW-REV-007). */
+  #monotonic(dialog: DialogRequest): DialogRequest {
+    if (dialog.state !== 'open') return dialog;
+    const held = this.#dialogs.find((candidate) => candidate.id === dialog.id);
+    return held !== undefined && held.state !== 'open' ? held : dialog;
   }
 
   /** @internal TW-DEL-014: effective delivery for *this reading client*, as the register reports it. */

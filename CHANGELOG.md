@@ -6,6 +6,14 @@ documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-01
+
+### Fixed
+
+- An answered question stays closed when a read sent before the answer landed arrives after it with a newer `rev`
+  (TW-REV-007): `op.dialog` no longer returns to the question and `op.progress` no longer reads `waiting_input`
+  until the next read.
+
 ## [0.5.4] - 2026-11-30
 
 ### Added
