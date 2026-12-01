@@ -356,11 +356,12 @@ every topic is followed holds the reply's connection id, reports healthy through
 `onResync`, on which the client reads the register and every polled token once. A topic resync of the
 event client fires `onResync` too. On a closed socket it unsubscribes every topic, drops the
 connection id and reports unhealthy. The connection topic (`taskwire:c.…`) is subscribed only while
-`eventsOf(peer)` is the transport's event client; otherwise the other topics are followed first and
-the connection topic is added once the event client holds the peer. An event client that still does
-not leaves the transport unhealthy, without a connection id and without an error. `onError` receives
-a failed `watch`, a reply without `topics` and a refused topic, and the transport stays unhealthy. `watch(overrides)`, `announce()`,
-`connection`, `declared` and `forget(token)` are those of `MuxwsClientTransport`.
+`eventsOf(peer)` is the transport's event client; otherwise the namespace topic is followed first,
+and the connection topic is added if the event client holds the peer once it is followed. If it
+does not, the namespace topic is unsubscribed and the transport stays unhealthy, without a
+connection id and without an error, until the next socket. `onError` receives a failed `watch`, a
+reply without `topics` and a refused topic, and the transport stays unhealthy. `watch(overrides)`,
+`announce()`, `connection`, `declared` and `forget(token)` are those of `MuxwsClientTransport`.
 
 `ClientTransport.onResync(listener)` is optional; `attachTransport` listens to it when present.
 

@@ -787,7 +787,8 @@ standalone path of §2.14 and §2.15 stays for applications without fastapi-view
   refused it (TW-EVT-003): an event client that does not hold it is first given the namespace
   topic, and is given the connection topic once that topic is followed and the event client holds
   the peer. When it then still does not, the browser half MUST leave the connection topic
-  unsubscribed, hold no connection id, stay unhealthy and report no error. On a closed socket it MUST
+  unsubscribed, unsubscribe the namespace topic, hold no connection id, stay unhealthy and report no
+  error. On a closed socket it MUST
   unsubscribe every topic, hold no connection id and report itself unhealthy, so the event client
   polls none of taskwire's topics and the client's ladder is the only poller. A refused topic or a
   reply without `topics` MUST leave it unhealthy. Tests: `viewset-events.spec.ts`.

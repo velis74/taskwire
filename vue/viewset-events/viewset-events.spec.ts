@@ -369,7 +369,7 @@ describe("the connection topic follows the event client's socket (TW-EVT-005)", 
     expect(observed.errors).toEqual([]);
   });
 
-  it('leaves the connection topic alone, without an error, when the peer is adopted later', async () => {
+  it('drops both topics, without an error, when the peer is adopted after the namespace topic answers', async () => {
     const peer = new FakePeer();
     let adopt!: (adopted: FakePeer) => void;
     const { rest, events } = setUpSourced(
@@ -382,11 +382,14 @@ describe("the connection topic follows the event client's socket (TW-EVT-005)", 
 
     await vi.waitFor(() => expect(rest.topics()).toContain(NS_TOPIC));
     await macrotasks();
+    const polls = rest.polled.length;
     adopt(peer);
     await macrotasks();
 
     expect(rest.topics()).not.toContain(CONNECTION_TOPIC);
-    expect(peer.paths('/subscribe')).toEqual([{ topic: NS_TOPIC }]);
+    // The namespace topic is dropped too: the ladder is the only poller.
+    expect(rest.polled).toHaveLength(polls);
+    expect(peer.paths('/subscribe')).toEqual([]);
     expect(observed.errors).toEqual([]);
     expect(observed.health).toEqual([false]);
     expect(transport.connection).toBeNull();
@@ -396,7 +399,7 @@ describe("the connection topic follows the event client's socket (TW-EVT-005)", 
     peer.reply = { v: 1, status: 0, connection: 'conn-2', topics: [NS_TOPIC, CONNECTION_TOPIC] };
     peer.reconnect();
     await vi.waitFor(() => expect(transport.connection).toBe('conn-2'));
-    expect(peer.paths('/subscribe').slice(-2)).toEqual([{ topic: NS_TOPIC }, { topic: CONNECTION_TOPIC }]);
+    expect(peer.paths('/subscribe')).toEqual([{ topic: NS_TOPIC }, { topic: CONNECTION_TOPIC }]);
     expect(observed.health).toEqual([false, true]);
     expect(observed.errors).toEqual([]);
   });
@@ -408,6 +411,10 @@ describe("the connection topic follows the event client's socket (TW-EVT-005)", 
 
     await vi.waitFor(() => expect(rest.topics()).toContain(NS_TOPIC));
     await macrotasks();
+    const polls = rest.polled.length;
+    events.refresh?.();
+    await macrotasks();
+    expect(rest.polled).toHaveLength(polls);
     expect(rest.topics()).not.toContain(CONNECTION_TOPIC);
     expect(observed.errors).toEqual([]);
     expect(observed.health).toEqual([false]);
@@ -424,6 +431,10 @@ describe("the connection topic follows the event client's socket (TW-EVT-005)", 
 
     await vi.waitFor(() => expect(rest.topics()).toContain(NS_TOPIC));
     await macrotasks();
+    const polls = rest.polled.length;
+    events.refresh?.();
+    await macrotasks();
+    expect(rest.polled).toHaveLength(polls);
     expect(rest.topics()).not.toContain(CONNECTION_TOPIC);
     expect(observed.errors).toEqual([]);
     expect(observed.health).toEqual([false]);
@@ -438,6 +449,7 @@ describe("the connection topic follows the event client's socket (TW-EVT-005)", 
     await vi.waitFor(() => expect(other.paths('/subscribe')).toEqual([{ topic: NS_TOPIC }]));
     await macrotasks();
     expect(other.paths('/subscribe')).toEqual([{ topic: NS_TOPIC }]);
+    expect(other.paths('/unsubscribe')).toEqual([{ topic: NS_TOPIC }]);
     expect(watched.paths('/subscribe')).toEqual([]);
     expect(observed.errors).toEqual([]);
     expect(observed.health).toEqual([false]);

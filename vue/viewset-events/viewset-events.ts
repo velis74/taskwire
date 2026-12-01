@@ -51,9 +51,10 @@ export interface ViewsetEventsOptions extends SocketTransportOptions {
  * The connection topic is admitted only to a request on its own socket (TW-EVT-003), so it is
  * subscribed only while the event client holds this peer (`eventsOf(peer)`). An event client without
  * it subscribes the namespace topic first, which makes a client with a peer source adopt its peer;
- * one that holds this peer once that topic is followed is given the connection topic too. One that
- * still does not leaves the transport unhealthy, without a connection id and without an error, and
- * the ladder carries the client until the next socket.
+ * one that holds this peer once that topic is followed is given the connection topic too. For one
+ * that still does not, the namespace topic is unsubscribed again: the transport stays unhealthy,
+ * without a connection id and without an error, and the ladder carries the client until the next
+ * socket.
  */
 export class ViewsetEventsTransport extends SocketClientTransport {
   private readonly events: EventClient;
@@ -134,7 +135,11 @@ export class ViewsetEventsTransport extends SocketClientTransport {
     if (!this.carriesSocket()) {
       const shared = topics.filter((topic) => !isConnectionTopic(topic));
       if (!(await this.followAll(shared, generation))) return;
-      if (!this.carriesSocket()) return;
+      if (!this.carriesSocket()) {
+        // The ladder carries the client alone, as on a closed socket (TW-TS-007).
+        this.unfollow();
+        return;
+      }
     }
     if (!(await this.followAll(topics, generation))) return;
     super.acceptReply(reply);
