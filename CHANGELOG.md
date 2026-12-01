@@ -6,6 +6,19 @@ documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-01
+
+### Fixed
+
+- `attachViewsetEvents` subscribes the connection topic only while the event client holds the peer the
+  `watch` went over. An event client with a peer source that has not adopted its peer yet polled the
+  connection topic over REST, where it is refused, and the transport reported an error, stayed
+  unhealthy and dropped the topic until the next socket. The namespace topic is now followed first and
+  the connection topic once the event client holds the peer; for an event client that does not, or
+  that carries another peer or none, the namespace topic is unsubscribed again and the transport
+  stays unhealthy without a connection id and without an error, and the polling ladder carries the
+  client.
+
 ## [0.5.4] - 2026-11-30
 
 ### Added

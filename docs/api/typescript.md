@@ -355,9 +355,13 @@ holds the slot. `ViewsetEventsTransport` sends one `watch` on every open socket,
 every topic is followed holds the reply's connection id, reports healthy through `onHealth` and fires
 `onResync`, on which the client reads the register and every polled token once. A topic resync of the
 event client fires `onResync` too. On a closed socket it unsubscribes every topic, drops the
-connection id and reports unhealthy. `onError` receives a failed `watch`, a reply without `topics`
-and a refused topic, and the transport stays unhealthy. `watch(overrides)`, `announce()`,
-`connection`, `declared` and `forget(token)` are those of `MuxwsClientTransport`.
+connection id and reports unhealthy. The connection topic (`taskwire:c.…`) is subscribed only while
+`eventsOf(peer)` is the transport's event client; otherwise the namespace topic is followed first,
+and the connection topic is added if the event client holds the peer once it is followed. If it
+does not, the namespace topic is unsubscribed and the transport stays unhealthy, without a
+connection id and without an error, until the next socket. `onError` receives a failed `watch`, a
+reply without `topics` and a refused topic, and the transport stays unhealthy. `watch(overrides)`,
+`announce()`, `connection`, `declared` and `forget(token)` are those of `MuxwsClientTransport`.
 
 `ClientTransport.onResync(listener)` is optional; `attachTransport` listens to it when present.
 

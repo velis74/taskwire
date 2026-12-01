@@ -288,6 +288,175 @@ describe('taskwire over fastapi-viewsets events (TW-EVT-*)', () => {
   });
 });
 
+/** An axios whose `poll` answers the namespace topic and refuses the connection topic, as over REST (TW-EVT-003). */
+class RestPolls {
+  polled: string[][] = [];
+
+  async post<R>(url: string, data?: unknown): Promise<{ data: R }> {
+    const body = data as { cursors: Record<string, number | null> };
+    if (!url.endsWith('/poll')) throw new Error(`unexpected ${url}`);
+    const names = Object.keys(body.cursors);
+    this.polled.push(names);
+    const refusal = {
+      detail: 'Topic refused',
+      detail_code: 'fastapi-viewsets.event_topic_refused',
+      detail_params: {},
+      field_errors: {},
+    };
+    const topics = Object.fromEntries(
+      names.map((topic) => [
+        topic,
+        topic === CONNECTION_TOPIC ? { rev: null, events: null, error: refusal, status: 403 } : { rev: 5, events: [] },
+      ]),
+    );
+    return { data: { topics, poll_after_ms: 60000 } as R };
+  }
+
+  /** Every topic a REST poll named. */
+  topics(): string[] {
+    return this.polled.flat();
+  }
+}
+
+/** An event client whose peer comes from `source`, polling over `RestPolls` until it adopts one. */
+function setUpSourced(source: () => FakePeer | Promise<FakePeer>) {
+  const rest = new RestPolls();
+  const events = createEventClient({ basePath: '/events', peer: source as never, axios: rest });
+  clients.push(events);
+  return { rest, events };
+}
+
+/** Lets timers of 0 ms and the promises they settle run. */
+async function macrotasks(count = 5): Promise<void> {
+  for (let i = 0; i < count; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe("the connection topic follows the event client's socket (TW-EVT-005)", () => {
+  function transportOn(peer: FakePeer, events: EventClient) {
+    attachEvents(peer as never);
+    const observed = { errors: [] as unknown[], health: [] as boolean[], connections: [] as (string | null)[] };
+    const transport = new ViewsetEventsTransport({
+      peer: peer as never,
+      events,
+      onError: (error) => observed.errors.push(error),
+      onConnection: (connection) => observed.connections.push(connection),
+    });
+    transport.onHealth((healthy) => observed.health.push(healthy));
+    return { transport, observed };
+  }
+
+  it('follows both topics on the socket when the event client adopts the peer at once', async () => {
+    const peer = new FakePeer();
+    const { rest, events } = setUpSourced(() => peer);
+    const { transport, observed } = transportOn(peer, events);
+
+    await vi.waitFor(() => expect(transport.connection).toBe('conn-1'));
+    expect(peer.paths('/subscribe')).toEqual([{ topic: NS_TOPIC }, { topic: CONNECTION_TOPIC }]);
+    expect(rest.topics()).not.toContain(CONNECTION_TOPIC);
+    expect(observed.health).toEqual([false, true]);
+    expect(observed.errors).toEqual([]);
+  });
+
+  it('follows both topics on the socket when the event client adopts the peer on the next macrotask', async () => {
+    const peer = new FakePeer();
+    const { rest, events } = setUpSourced(() => new Promise((resolve) => setTimeout(() => resolve(peer), 0)));
+    const { transport, observed } = transportOn(peer, events);
+
+    await vi.waitFor(() => expect(transport.connection).toBe('conn-1'));
+    expect(peer.paths('/subscribe')).toContainEqual({ topic: CONNECTION_TOPIC });
+    expect(rest.topics()).not.toContain(CONNECTION_TOPIC);
+    expect(observed.health).toEqual([false, true]);
+    expect(observed.errors).toEqual([]);
+  });
+
+  it('drops both topics, without an error, when the peer is adopted after the namespace topic answers', async () => {
+    const peer = new FakePeer();
+    let adopt!: (adopted: FakePeer) => void;
+    const { rest, events } = setUpSourced(
+      () =>
+        new Promise((resolve) => {
+          adopt = resolve;
+        }),
+    );
+    const { transport, observed } = transportOn(peer, events);
+
+    await vi.waitFor(() => expect(rest.topics()).toContain(NS_TOPIC));
+    await macrotasks();
+    const polls = rest.polled.length;
+    adopt(peer);
+    await macrotasks();
+
+    expect(rest.topics()).not.toContain(CONNECTION_TOPIC);
+    // The namespace topic is dropped too: the ladder is the only poller.
+    expect(rest.polled).toHaveLength(polls);
+    expect(peer.paths('/subscribe')).toEqual([]);
+    expect(observed.errors).toEqual([]);
+    expect(observed.health).toEqual([false]);
+    expect(transport.connection).toBeNull();
+
+    // The next socket finds the event client on it and follows both topics.
+    peer.die();
+    peer.reply = { v: 1, status: 0, connection: 'conn-2', topics: [NS_TOPIC, CONNECTION_TOPIC] };
+    peer.reconnect();
+    await vi.waitFor(() => expect(transport.connection).toBe('conn-2'));
+    expect(peer.paths('/subscribe')).toEqual([{ topic: NS_TOPIC }, { topic: CONNECTION_TOPIC }]);
+    expect(observed.health).toEqual([false, true]);
+    expect(observed.errors).toEqual([]);
+  });
+
+  it('never follows the connection topic, and reports nothing, when the event client never adopts a peer', async () => {
+    const peer = new FakePeer();
+    const { rest, events } = setUpSourced(() => new Promise<FakePeer>(() => undefined));
+    const { transport, observed } = transportOn(peer, events);
+
+    await vi.waitFor(() => expect(rest.topics()).toContain(NS_TOPIC));
+    await macrotasks();
+    const polls = rest.polled.length;
+    events.refresh?.();
+    await macrotasks();
+    expect(rest.polled).toHaveLength(polls);
+    expect(rest.topics()).not.toContain(CONNECTION_TOPIC);
+    expect(observed.errors).toEqual([]);
+    expect(observed.health).toEqual([false]);
+    expect(observed.connections).toEqual([]);
+    expect(transport.connection).toBeNull();
+  });
+
+  it('never follows the connection topic when the event client has no peer, only axios', async () => {
+    const peer = new FakePeer();
+    const rest = new RestPolls();
+    const events = createEventClient({ basePath: '/events', axios: rest });
+    clients.push(events);
+    const { transport, observed } = transportOn(peer, events);
+
+    await vi.waitFor(() => expect(rest.topics()).toContain(NS_TOPIC));
+    await macrotasks();
+    const polls = rest.polled.length;
+    events.refresh?.();
+    await macrotasks();
+    expect(rest.polled).toHaveLength(polls);
+    expect(rest.topics()).not.toContain(CONNECTION_TOPIC);
+    expect(observed.errors).toEqual([]);
+    expect(observed.health).toEqual([false]);
+    expect(transport.connection).toBeNull();
+  });
+
+  it('does not follow the connection topic over an event client on another peer', async () => {
+    const watched = new FakePeer();
+    const { peer: other, events } = setUp();
+    const { transport, observed } = transportOn(watched, events);
+
+    await vi.waitFor(() => expect(other.paths('/subscribe')).toEqual([{ topic: NS_TOPIC }]));
+    await macrotasks();
+    expect(other.paths('/subscribe')).toEqual([{ topic: NS_TOPIC }]);
+    expect(other.paths('/unsubscribe')).toEqual([{ topic: NS_TOPIC }]);
+    expect(watched.paths('/subscribe')).toEqual([]);
+    expect(observed.errors).toEqual([]);
+    expect(observed.health).toEqual([false]);
+    expect(transport.connection).toBeNull();
+  });
+});
+
 describe('a client carried by taskwire events', () => {
   it('reads once when the topics are followed, then moves its handle from pushed envelopes only', async () => {
     const { peer } = setUp();

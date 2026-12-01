@@ -249,10 +249,19 @@ and, once both are followed, takes the connection id, reports itself healthy and
 and every tracked token once. When the socket closes it unsubscribes both, so the event client polls
 none of taskwire's topics and taskwire's own ladder carries the client until the socket returns. A
 topic the event client resyncs triggers the same read. `{ onError }` receives a refused topic or a
-server without `register_taskwire_events`; the ladder runs meanwhile. `detachViewsetEvents(tw)`
-undoes the attachment. A client attached with `attachMuxws` to a server that calls
-`register_taskwire_events()` receives no push while its ladder is suspended, so the two halves are
-chosen together.
+server without `register_taskwire_events`; the ladder runs meanwhile.
+
+The connection topic is admitted only to a request on its own socket, so it is subscribed only while
+the event client holds the peer taskwire is attached to (`eventsOf(peer)`). An event client created
+with a peer source (`createEventClient({ peer: () => ... })`) is registered for a peer only once it
+has adopted it, so it is passed as `{ events }`. If it has not adopted its peer yet, it gets the
+namespace topic first, which makes it ask its source for a peer; once that topic is followed, the
+connection topic follows on the socket if the event client holds the peer by then. If it does not,
+or the event client carries another peer or none, the namespace topic is unsubscribed again and no
+error is reported: the transport stays unhealthy without a connection id, and taskwire's ladder
+carries the client until the next socket. `detachViewsetEvents(tw)` undoes the attachment. A client
+attached with `attachMuxws` to a server that calls `register_taskwire_events()` receives no push
+while its ladder is suspended, so the two halves are chosen together.
 
 ## The headers on your own streams
 
