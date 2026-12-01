@@ -80,6 +80,7 @@ export default defineConfig({
     include: ['vue/**/*.spec.ts'],
     globals: true,
     environment: 'jsdom',
+    setupFiles: ['vue/test-helpers/test-setup.ts'],
     // `@dynamicforms/vuetify-inputs` imports Vuetify's components, whose CSS Node cannot load.
     server: { deps: { inline: ['vuetify', '@dynamicforms/vuetify-inputs'] } },
   },
