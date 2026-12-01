@@ -20,6 +20,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `DialogPresenter` (and `useTaskwireDialogs`) presents a question again after `dialogAdoptDelay` when the reply to
   the chosen button fails with anything but `404`, `409` or `410`; the failure no longer surfaces as an unhandled
   rejection with the question left open and off screen.
+- `useTaskwireDialogs()` called outside an effect scope no longer makes Vue warn that `onScopeDispose()` has no
+  active scope; as with `useBusyDialog()`, it stops with the surrounding scope when there is one and otherwise only
+  through the returned `stop`.
 
 ## [0.5.5] - 2026-12-01
 

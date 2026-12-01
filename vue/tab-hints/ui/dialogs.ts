@@ -1,10 +1,10 @@
 import { Action } from '@dynamicforms/vuetify-inputs';
 import { type CloseablePromise, modal } from '@dynamicforms/vuetify-modal-form-kit';
-import { onScopeDispose } from 'vue';
 
 import type { Taskwire } from '../../client/taskwire';
 import { use_taskwire } from '../../client/use-taskwire';
 import type { Operation } from '../../operation/base/operation';
+import { untilScopeEnds } from '../../ui/scope';
 import { defaultTranslate, type Translate } from '../../ui/translate';
 import type { DialogRequest } from '../../wire/wire';
 import { DialogPresenter } from '../base/dialog-presenter';
@@ -70,6 +70,6 @@ export function useTaskwireDialogs(options: DialogAdapterOptions = {}): { stop: 
 
   const presenter = new DialogPresenter({ client: options.client ?? use_taskwire(), present, timers: options.timers });
   const dispose = (): void => presenter.dispose();
-  onScopeDispose(dispose);
+  untilScopeEnds(dispose);
   return { stop: dispose };
 }

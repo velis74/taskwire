@@ -402,7 +402,8 @@ mounting it twice presents each question twice. `dialogId` maps to a component a
 does, and anything unmapped falls back to a plain message dialog carrying the declared buttons as
 `Action`s of `@dynamicforms/vuetify-inputs`. A modal that settles with anything but one of the
 declared buttons (such as the kit's own Close) answers nothing and leaves the question open. A
-reply that fails presents the question again after `dialogAdoptDelay`.
+reply that fails presents the question again after `dialogAdoptDelay`. It returns `{ stop }` and also stops
+with the surrounding effect scope, when it is called inside one.
 
 `<TaskwireFooter />` draws the aggregate and the selected operation's own percentage, and renders
 nothing when the aggregate is null.
