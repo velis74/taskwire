@@ -38,7 +38,8 @@ export interface DialogPresenterOptions {
  * `dialogAdoptDelay` for the rest (TW-TAB-003) - over every register change, so a dialog first seen
  * in a register read starts the same timer as one that arrived on a push (TW-TAB-004). A dialog
  * already on screen is not presented again on a re-poll; one whose question leaves `open` gets its
- * `withdrawn` signal aborted (TW-DLG-016).
+ * `withdrawn` signal aborted (TW-DLG-016). A question whose reply fails with anything but a lost race
+ * is presented again.
  *
  * One instance per tab: two instances present each question twice, because the adoption rule
  * de-duplicates per instance.
@@ -127,7 +128,12 @@ export class DialogPresenter {
       return;
     }
 
-    // Resolves on 409 / 404 / 410 (TW-DLG-011); a 422 rejects.
-    await operation.answer(chosen as string);
+    // Resolves on 409 / 404 / 410 (TW-DLG-011). A reply that fails otherwise answers nothing: the
+    // question is presented again while it is open.
+    try {
+      await operation.answer(chosen as string);
+    } catch {
+      await this.present(id);
+    }
   }
 }

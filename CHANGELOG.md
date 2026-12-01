@@ -16,6 +16,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `run()` handle whose `fn` settled while a healthy socket holds the ladder, and for which nothing was pushed, is
   read once after the ladder's ceiling (5 s) and dropped when no document exists (TW-TS-004, TW-TS-007). A request
   that failed or that the server did not track no longer leaves a handle open in `tw.operations`.
+- `DialogPresenter` (and `useTaskwireDialogs`) presents a question again when the reply to the chosen button fails
+  with anything but `404`, `409` or `410`; the failure no longer surfaces as an unhandled rejection with the question
+  left open and off screen.
 
 ## [0.5.4] - 2026-11-30
 
