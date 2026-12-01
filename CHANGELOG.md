@@ -17,9 +17,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   read once after the ladder's ceiling (5 s), again after each further ceiling while that read fails, and dropped when
   no document exists (TW-TS-004, TW-TS-007). A request that failed or that the server did not track no longer leaves a
   handle open in `tw.operations`. A tracked call's read after the ceiling is repeated the same way.
-- `DialogPresenter` (and `useTaskwireDialogs`) presents a question again when the reply to the chosen button fails
-  with anything but `404`, `409` or `410`; the failure no longer surfaces as an unhandled rejection with the question
-  left open and off screen.
+- `DialogPresenter` (and `useTaskwireDialogs`) presents a question again after `dialogAdoptDelay` when the reply to
+  the chosen button fails with anything but `404`, `409` or `410`; the failure no longer surfaces as an unhandled
+  rejection with the question left open and off screen.
 
 ## [0.5.4] - 2026-11-30
 

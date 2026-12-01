@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { axiosCallSource } from '../busy/base/axios-call-source';
-import { resetTaskwireConfig } from '../client/config';
+import { resetTaskwireConfig, taskwireConfig } from '../client/config';
 import { Taskwire } from '../client/taskwire';
 import { DEFAULT_BASE_PATH } from '../client/types';
 import { attachMuxws } from '../muxws/muxws';
@@ -311,6 +311,28 @@ describe('DialogPresenter: the reply to the chosen button fails', () => {
     expect(shown).toEqual([DIALOG, DIALOG]);
     expect(server.replies).toEqual([`${op.token}/${DIALOG}/yes`]);
     expect(op.dialog).toBeNull();
+  });
+
+  it('presents it again at most once per dialogAdoptDelay while the server keeps failing', async () => {
+    const { op } = await started();
+    let shown = 0;
+    const presenter = new DialogPresenter({
+      client: tw,
+      present: () => {
+        shown += 1;
+        return Promise.resolve('yes');
+      },
+    });
+    server.writeTiming = 'error';
+    server.ask(op.token, DIALOG);
+    await vi.advanceTimersByTimeAsync(10 * taskwireConfig().dialogAdoptDelay - 1);
+    presenter.dispose();
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+    expect(shown).toBeGreaterThan(1);
+    expect(shown).toBeLessThanOrEqual(10);
+    expect(server.requests.filter((request) => request.includes('/dialogs/'))).toHaveLength(shown);
+    expect(op.dialog?.id).toBe(DIALOG);
   });
 });
 

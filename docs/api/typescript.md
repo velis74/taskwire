@@ -398,7 +398,7 @@ mounting it twice presents each question twice. `dialogId` maps to a component a
 does, and anything unmapped falls back to a plain message dialog carrying the declared buttons as
 `Action`s of `@dynamicforms/vuetify-inputs`. A modal that settles with anything but one of the
 declared buttons (such as the kit's own Close) answers nothing and leaves the question open. A
-reply that fails presents the question again.
+reply that fails presents the question again after `dialogAdoptDelay`.
 
 `<TaskwireFooter />` draws the aggregate and the selected operation's own percentage, and renders
 nothing when the aggregate is null.
@@ -449,7 +449,7 @@ leaves `open` - answered in another tab, cancelled, or withdrawn by the operatio
 no longer its operation's oldest open question, or when the operation leaves the register; `present`
 then closes the dialog; whatever it settles with answers nothing. A question already on
 screen is not presented again. A reply that fails with anything but a lost race (`404`, `409`, `410`)
-answers nothing, and the question is presented again.
+answers nothing, and the question is presented again after `dialogAdoptDelay` while it is open.
 `dialogAdoptDelay` defaults to `taskwireConfig().dialogAdoptDelay`. `dispose()` stops it.
 `useTaskwireDialogs` is a `DialogPresenter` whose `present` is the modal kit.
 There is no cross-tab synchronisation anywhere: no `BroadcastChannel`, no leader election.
