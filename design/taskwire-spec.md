@@ -1910,7 +1910,10 @@ function use_register(options?: TaskwireOptions):
   `dialog.open` and its terminal envelope (TW-CORE-002, TW-TS-009). The exception is a token this
   page minted (`run()`,
   `trackCall()`, `tw.busy`): its operation starts with this page's request, so the server publishes
-  every state it reaches to the namespace (TW-THR-008), and a healthy transport owes it no read. A
+  every state it reaches to the namespace (TW-THR-008), and a healthy transport owes it no read,
+  with one exception: a `run()` token nothing was pushed for by the time `fn`'s promise settles MUST
+  be read once after the ladder's ceiling (§8.2), so an operation that was never written is dropped
+  silently (TW-TS-004). A
   resync (`onResync`) reads every token once, minted or not: it recovers what was pushed while the
   socket was down. Tests: `client.spec.ts`, `register.spec.ts`.
 

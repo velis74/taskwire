@@ -115,6 +115,21 @@ export class TokenPoller {
     }, DEFAULT_POLL_SETTINGS.ceilingMs);
   }
 
+  /**
+   * `run()`'s `fn` settled (TW-TS-004). Without a healthy transport the ladder decides it. With one,
+   * a token nothing was pushed for is read once after the ladder's ceiling: an operation that exists
+   * has published a write by then (TW-THR-008), and a read that finds no document drops the handle
+   * silently.
+   */
+  fnSettled(): void {
+    if (this.stopped || !this.suspended || this.seen) return;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (!this.seen) this.readNow(true);
+    }, DEFAULT_POLL_SETTINGS.ceilingMs);
+  }
+
   /** Suspend or resume the ladder (TW-TS-007). Resuming starts on the base rung. */
   setSuspended(suspended: boolean): void {
     if (this.suspended === suspended || this.stopped) return;

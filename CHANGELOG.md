@@ -13,6 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An answered question stays closed when a read sent before the answer landed arrives after it with a newer `rev`
   (TW-REV-007): `op.dialog` no longer returns to the question and `op.progress` no longer reads `waiting_input`
   until the next read.
+- A `run()` handle whose `fn` settled while a healthy socket holds the ladder, and for which nothing was pushed, is
+  read once after the ladder's ceiling (5 s) and dropped when no document exists (TW-TS-004, TW-TS-007). A request
+  that failed or that the server did not track no longer leaves a handle open in `tw.operations`.
 
 ## [0.5.4] - 2026-11-30
 
