@@ -782,7 +782,12 @@ standalone path of §2.14 and §2.15 stays for applications without fastapi-view
   `"topics"`: the namespace topic and the socket's connection topic. The browser half MUST, on every
   open socket, send one `watch` (TW-REG-020), subscribe each topic of the reply through the peer's
   event client, and only once every one is followed hold the reply's connection id, report itself
-  healthy (TW-TS-007) and read the register and every polled token once. On a closed socket it MUST
+  healthy (TW-TS-007) and read the register and every polled token once. It MUST subscribe the
+  connection topic only while the event client holds that socket's peer, since a poll over REST is
+  refused it (TW-EVT-003): an event client that does not hold it is first given the namespace
+  topic, and is given the connection topic once that topic is followed and the event client holds
+  the peer. When it then still does not, the browser half MUST leave the connection topic
+  unsubscribed, hold no connection id, stay unhealthy and report no error. On a closed socket it MUST
   unsubscribe every topic, hold no connection id and report itself unhealthy, so the event client
   polls none of taskwire's topics and the client's ladder is the only poller. A refused topic or a
   reply without `topics` MUST leave it unhealthy. Tests: `viewset-events.spec.ts`.

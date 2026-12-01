@@ -21,6 +21,11 @@ import type { Envelope } from '../wire/wire';
 /** The fastapi-viewsets event every taskwire envelope travels as; its payload is the envelope. */
 export const ENVELOPE_EVENT = defineEvent<unknown>('envelope');
 
+/** Whether `topic` is a connection topic, `taskwire:c.{digest}` (TW-EVT-001). */
+function isConnectionTopic(topic: string): boolean {
+  return topic.startsWith('taskwire:c.');
+}
+
 /** What a `ViewsetEventsTransport` is built from. */
 export interface ViewsetEventsOptions extends SocketTransportOptions {
   /** The event client of `peer`, from `createEventClient({ peer, ... })`. */
@@ -42,6 +47,13 @@ export interface ViewsetEventsOptions extends SocketTransportOptions {
  * asks the client for one read of everything it displays. When the socket closes it drops the
  * subscriptions, so the event client polls none of taskwire's topics and the client's own ladder is
  * the only poller (TW-TS-007). `onResync` of a topic asks the client for the same read.
+ *
+ * The connection topic is admitted only to a request on its own socket (TW-EVT-003), so it is
+ * subscribed only while the event client holds this peer (`eventsOf(peer)`). An event client without
+ * it subscribes the namespace topic first, which makes a client with a peer source adopt its peer;
+ * one that holds this peer once that topic is followed is given the connection topic too. One that
+ * still does not leaves the transport unhealthy, without a connection id and without an error, and
+ * the ladder carries the client until the next socket.
  */
 export class ViewsetEventsTransport extends SocketClientTransport {
   private readonly events: EventClient;
@@ -119,14 +131,28 @@ export class ViewsetEventsTransport extends SocketClientTransport {
           'fastapi-viewsets events (register_taskwire_events)',
       );
     }
-    const settled = await Promise.allSettled(this.follow(topics));
-    if (generation !== this.generation) return;
-    if (settled.some((outcome) => outcome.status === 'rejected')) return;
+    if (!this.carriesSocket()) {
+      const shared = topics.filter((topic) => !isConnectionTopic(topic));
+      if (!(await this.followAll(shared, generation))) return;
+      if (!this.carriesSocket()) return;
+    }
+    if (!(await this.followAll(topics, generation))) return;
     super.acceptReply(reply);
     if (!this.healthy) {
       this.setHealthy(true);
       this.resync();
     }
+  }
+
+  /** Whether the event client holds this transport's peer, so its calls travel this socket. */
+  private carriesSocket(): boolean {
+    return eventsOf(this.peer) === this.events;
+  }
+
+  /** Follows `topics`; true once every one is followed and the socket of `generation` is still current. */
+  private async followAll(topics: string[], generation: number): Promise<boolean> {
+    const settled = await Promise.allSettled(this.follow(topics));
+    return generation === this.generation && settled.every((outcome) => outcome.status === 'fulfilled');
   }
 
   /** Subscribes every topic of `topics` not yet followed, unsubscribes every other one. */
