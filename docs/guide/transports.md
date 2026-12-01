@@ -90,8 +90,8 @@ by at most one 400 ms interval. The first read is not suspended: every loop read
 starts, because a socket pushes only later changes. A token this page minted (`run()`,
 `trackCall()`, `tw.busy`) is the exception: its operation starts with this page's request, so every
 state it reaches is pushed and a healthy socket needs no read. A `run()` token nothing was pushed
-for by the time `fn` has settled is read once, after the ladder's ceiling (5 s): a read that finds
-no document drops its handle. A resync reads every token once.
+for by the time `fn` has settled is read once, after the ladder's ceiling (5 s), and again after
+each further ceiling while that read fails: a read that finds no document drops its handle. A resync reads every token once.
 
 Some reads are off the ladder. A shared operation's row comes from the register payload only, so a
 client reads the list once as soon as it learns of a token with no row: a push that names one, the

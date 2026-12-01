@@ -408,17 +408,22 @@ describe('attachMuxws: run(fn) answers at every timing while the socket carries 
     expect(op.closed).toBe(true);
   });
 
-  it.each(TIMINGS)('a request the server does not track answers %s', async (jobTiming) => {
-    attachMuxws(tw, new PushingPeer() as never, { routeCalls: false });
-    server.jobTiming = jobTiming;
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    it.each(TIMINGS)('a request the server does not track answers %s', async (jobTiming) => {
+      attachMuxws(tw, new PushingPeer() as never, { routeCalls: false });
+      server.jobTiming = jobTiming;
+      server.readTiming = readTiming;
 
-    const op = tw.run(() => server.http.post('/plain'));
-    const awaited = outcomeOf(op);
-    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      const op = tw.run(() => server.http.post('/plain'));
+      const awaited = outcomeOf(op);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      expect(awaited.state).toBe(jobTiming === 'error' ? 'rejected' : 'resolved');
 
-    // No operation, so no progress row is left behind.
-    expect(awaited.state).toBe(jobTiming === 'error' ? 'rejected' : 'resolved');
-    expect(op.closed).toBe(true);
-    expect(tw.operations).toEqual([]);
+      // The server answers reads again; no operation, so no progress row is left behind.
+      server.readTiming = 'immediate';
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      expect(op.closed).toBe(true);
+      expect(tw.operations).toEqual([]);
+    });
   });
 });
