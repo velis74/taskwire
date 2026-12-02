@@ -2077,8 +2077,9 @@ function use_register(options?: TaskwireOptions):
 - **TW-PKG-004** `TaskwireFooter` MUST implement the domination rule (TW-REG-012), the FIFO
   selection whose percentage it shows (TW-REG-013), the `needs_attention`-first / `created_at`-ascending
   sort (TW-REG-005), a result row rendered by `result.kind` and degrading past `expires_at` or on
-  404, `show()`, `collect()`, `dismiss()` and a per-entry cancel. It MUST NOT draw a bar for the
-  aggregate, because the aggregate has no percentage to draw.
+  404, `show()`, `collect()`, `dismiss()` and a Cancel on the entry it draws while `canCancel`
+  holds for it (TW-CANCEL-013), waiting and with the too-late notice as in TW-PKG-005. It MUST NOT
+  draw a bar for the aggregate, because the aggregate has no percentage to draw.
 - **TW-PKG-005** `taskwire/vuetify` MUST ship `TaskwireOperations`, which lists `tw.register` with
   each entry's own percentage, selects an entry (`tw.select`), and offers cancel on an entry for
   which `canCancel` holds (TW-CANCEL-013), and collect and dismiss on one that holds a result. While

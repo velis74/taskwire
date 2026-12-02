@@ -68,6 +68,10 @@ entry that is `queued` or `running` — and it advances on its own when that one
 
 When the selected operation's percentage is `null` the bar is indeterminate.
 
+The footer offers Cancel for the operation it draws while `canCancel(operation)` holds (see
+[Offering a cancel in a UI](./cancellation.md#offering-a-cancel-in-a-ui)); a cancel that arrives too
+late leaves a notice in the footer until the user dismisses it.
+
 ## A list of every operation
 
 ```vue

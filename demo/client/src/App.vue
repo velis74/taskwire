@@ -432,7 +432,7 @@ h2 { margin: 0; font-size: 1rem; text-transform: uppercase; letter-spacing: .06e
 
 /* `TaskwireFooter` ships no CSS. Grid, not flex: the bar's percentage `width` resolves against a
    fixed grid track, where a flex item's width would compete with `flex-grow`. */
-.taskwire-footer { display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+.taskwire-footer { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center;
   gap: .75rem; padding: .5rem .85rem; border: 1px solid var(--line); border-radius: .5rem;
   margin-bottom: 1rem; font-size: .875rem; }
 .taskwire-footer[data-state='waiting_input'] { border-color: var(--warn); }
@@ -444,6 +444,10 @@ h2 { margin: 0; font-size: 1rem; text-transform: uppercase; letter-spacing: .06e
 .taskwire-footer__bar[data-indeterminate='true']::after { content: ''; position: absolute; inset: 0;
   width: 35%; background: var(--accent); border-radius: inherit; animation: slide 1.1s ease-in-out infinite; }
 .taskwire-footer__counts { color: var(--muted); font-variant-numeric: tabular-nums; }
+.taskwire-footer__too-late { grid-column: 1 / -1; display: flex; gap: .75rem; align-items: center; }
+.taskwire-footer__too-late-text { color: var(--muted); }
+.taskwire-footer button { font: inherit; font-size: .85rem; padding: .3rem .7rem;
+  border: 1px solid var(--line); border-radius: .35rem; background: transparent; color: inherit; cursor: pointer; }
 
 /* `TaskwireOperations` ships no CSS either. */
 .taskwire-operations { list-style: none; padding: 0; margin: 0 0 1rem; display: grid; gap: .5rem; }

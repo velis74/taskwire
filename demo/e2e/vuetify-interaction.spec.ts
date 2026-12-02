@@ -222,3 +222,51 @@ test('a cancel that reaches the server after the job finished shows the too-late
   await finished.getByRole('button', { name: 'Dismiss', exact: true }).click();
   await expect(finished).toHaveCount(0, { timeout: 15_000 });
 });
+
+test('the Cancel button of TaskwireFooter stops the job it draws', async ({ page }) => {
+  await openInVuetifyMode(page);
+  await startJob(page, 'Export blotter');
+
+  const footer = page.locator('.taskwire-footer');
+  const cancel = footer.getByRole('button', { name: 'Cancel', exact: true });
+  await expect(cancel).toBeVisible({ timeout: 15_000 });
+  await cancel.click();
+
+  // The job stops at its next report and leaves the register; the cancel was in time.
+  await expect(operationsRow(page, 'Exporting trade blotter')).toHaveCount(0, { timeout: 15_000 });
+  await expect(footer).toBeHidden();
+  await expect(page.getByText(TOO_LATE)).toHaveCount(0);
+});
+
+test('a cancel from TaskwireFooter that reaches the server too late shows its notice until dismissed', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  let held: Route | null = null;
+  await page.route('**/taskwire/*/cancel', (route) => {
+    held = route;
+  });
+  await openInVuetifyMode(page);
+  await startJob(page, 'Export blotter');
+
+  const footer = page.locator('.taskwire-footer');
+  const cancel = footer.getByRole('button', { name: 'Cancel', exact: true });
+  await expect(cancel).toBeVisible({ timeout: 15_000 });
+  await cancel.click();
+  await expect.poll(() => held !== null).toBe(true);
+  // The waiting cancel keeps its place.
+  await expect(footer.locator('.taskwire-footer__cancel')).toHaveText('Cancelling');
+
+  const finished = operationsRow(page, 'Exporting trade blotter');
+  await expect(finished.getByRole('button', { name: 'Collect', exact: true })).toBeVisible({ timeout: 60_000 });
+
+  await held!.continue();
+  const notice = page.locator('.taskwire-footer__too-late').filter({ hasText: TOO_LATE });
+  await expect(notice).toBeVisible({ timeout: 15_000 });
+  await expect(notice).toHaveAttribute('role', 'alert');
+  await notice.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await expect(page.getByText(TOO_LATE)).toHaveCount(0);
+
+  await finished.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await expect(finished).toHaveCount(0, { timeout: 15_000 });
+});

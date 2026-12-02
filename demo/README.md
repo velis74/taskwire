@@ -53,8 +53,8 @@ npm run test:e2e                    # Playwright, the page in a browser
 
 The browser suite (`e2e/vuetify-interaction.spec.ts`) starts the server and the Vite dev server on ports of its own
 (`E2E_SERVER_PORT`, default 8214, and `E2E_PORT`, default 5214) and drives the page in the Dialogs mode *Vuetify*:
-questions in the modal kit's dialog answered with a click and with the keyboard, `TaskwireFooter`, and the Cancel
-button and too-late notice of `TaskwireOperations`.
+questions in the modal kit's dialog answered with a click and with the keyboard, and the Cancel button and too-late
+notice of `TaskwireFooter` and `TaskwireOperations`.
 
 ## What to try
 
@@ -68,7 +68,7 @@ button and too-late notice of `TaskwireOperations`.
 | **All four at once** | The summary line carries counts and the dominant state, and no percentage (see [Several operations](../docs/guide/several-operations.md#the-aggregate-carries-counts-and-a-state)). |
 | **Let one finish, then reload** | Its result is parked and the row stays until you collect or dismiss it. Reloading changes nothing: the browser holds no state. |
 | **Switch the wire to WebSocket** | The six calls move onto one socket, envelopes arrive when a state changes, and the polling ladder stops: the network tab shows no periodic `GET` while the switch reads *WebSocket*. Switch back and the ladder resumes on its base rung. The same viewset answers a stream and a request. |
-| **Switch Dialogs to Vuetify** | Questions are presented by `taskwire/vuetify`'s `useTaskwireDialogs` through the modal kit instead of the page's own scrim, and its `TaskwireFooter` and `TaskwireOperations` are shown above the register. `TaskwireOperations` offers **Cancel** only once a job has reported a percent; a cancel that arrives after the job ended shows a notice until it is dismissed. |
+| **Switch Dialogs to Vuetify** | Questions are presented by `taskwire/vuetify`'s `useTaskwireDialogs` through the modal kit instead of the page's own scrim, and its `TaskwireFooter` and `TaskwireOperations` are shown above the register. `TaskwireFooter` and `TaskwireOperations` offer **Cancel** only once a job has reported a percent; a cancel that arrives after the job ended shows a notice until it is dismissed. |
 
 ## The layout
 

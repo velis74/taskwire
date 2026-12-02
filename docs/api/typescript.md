@@ -447,8 +447,11 @@ declared buttons (such as the kit's own Close) answers nothing and leaves the qu
 reply that fails presents the question again after `dialogAdoptDelay`. It returns `{ stop }` and also stops
 with the surrounding effect scope, when it is called inside one.
 
-`<TaskwireFooter />` draws the aggregate and the selected operation's own percentage, and renders
-nothing when the aggregate is null.
+`<TaskwireFooter />` draws the aggregate and the selected operation's own percentage, and offers
+Cancel (`taskwire-footer__cancel`) for that operation while `canCancel(operation)` holds, waiting
+and with the too-late notice (`taskwire-footer__too-late`) as in `TaskwireOperations` below. It
+emits `error` with the error and the operation when a cancel rejects, and renders nothing while the
+aggregate is null and no notice is shown.
 
 `<TaskwireOperations />` lists `tw.register`, one row per operation, each with its title, its label
 and its own bar. Clicking a row selects it (`tw.select`); the selected row has

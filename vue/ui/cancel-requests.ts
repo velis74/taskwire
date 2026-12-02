@@ -159,13 +159,19 @@ export function cancelButton(
 
 /**
  * The notice of one `too_late` cancel: the operation's title, the `taskwire.cancel_too_late` text
- * and a **Dismiss** button. Classes `<block>__too-late`, `-title`, `-text` and `-dismiss`.
- * `role="alert"`, announced when it is inserted; **Dismiss** takes the focus when focus has fallen to
- * the document.
+ * and a **Dismiss** button, in a `tag` element (`li` by default). Classes `<block>__too-late`,
+ * `-title`, `-text` and `-dismiss`. `role="alert"`, announced when it is inserted; **Dismiss** takes
+ * the focus when focus has fallen to the document.
  */
-export function tooLateNotice(block: string, notice: TooLateNotice, translate: Translate, dismiss: () => void): VNode {
+export function tooLateNotice(
+  block: string,
+  notice: TooLateNotice,
+  translate: Translate,
+  dismiss: () => void,
+  tag = 'li',
+): VNode {
   const dismissButton = actionButton(`${block}__too-late-dismiss`, translate(CANCEL_CAPTIONS.dismiss), dismiss);
-  return h('li', { key: `too-late:${notice.token}`, class: `${block}__too-late`, role: 'alert' }, [
+  return h(tag, { key: `too-late:${notice.token}`, class: `${block}__too-late`, role: 'alert' }, [
     h('span', { class: `${block}__too-late-title` }, translate(notice.title, '')),
     h('span', { class: `${block}__too-late-text` }, translate(CANCEL_CAPTIONS.tooLate)),
     h(dismissButton, { onVnodeMounted: takeLostFocus }),

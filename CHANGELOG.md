@@ -22,8 +22,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it. A register entry reads its token from the moment it sends the cancel, so neither a register read without the
   entry nor a 202 that arrives after the operation ended decides the outcome, and a `close()` while a cancel waits
   takes effect once the outcome is known.
-- `TaskwireOperations` and the busy dialog body `TaskwireBusy` offer Cancel by `canCancel`; `TaskwireBusy` in each
-  call's row with `showCalls`, and in the body for a single listed call. A cancel answered `'too_late'` shows a
+- `TaskwireOperations`, `TaskwireFooter` and the busy dialog body `TaskwireBusy` offer Cancel by `canCancel`;
+  `TaskwireFooter` for the operation it draws, `TaskwireBusy` in each call's row with `showCalls`, and in the body for
+  a single listed call. A cancel answered `'too_late'` shows a
   notice (`taskwire.cancel_too_late`) until the user dismisses it; the busy dialog stays open for it, and for a
   cancel still waiting once the calls have ended, which it lists as *Cancelling* (`taskwire.cancelling`). A waiting
   cancel keeps its button, marked *Cancelling* and `aria-disabled`, so the focus stays on it; the notice is a
