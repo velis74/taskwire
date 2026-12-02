@@ -404,6 +404,57 @@ describe('TaskwireBusy: cancelling a listed call', () => {
     },
   );
 
+  /** A client whose `busy` the test sets, telling every listener as `tw.busy` does. */
+  function liveClient(...operations: Operation<unknown>[]): Taskwire & { set(...listed: Operation<unknown>[]): void } {
+    const listeners = new Set<(state: unknown) => void>();
+    const client = {
+      busy: (clientFor(...operations) as unknown as { busy: unknown }).busy,
+      onBusyChange: (listener: (state: unknown) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      retryNow: () => undefined,
+      set(...listed: Operation<unknown>[]) {
+        const busy = (clientFor(...listed) as unknown as { busy: Record<string, unknown> }).busy;
+        client.busy = listed.length === 0 ? { ...busy, visible: false, percent: null, label: null } : busy;
+        listeners.forEach((listener) => listener(client.busy));
+      },
+    };
+    return client as unknown as Taskwire & { set(...listed: Operation<unknown>[]): void };
+  }
+
+  function pendingCancel(operation: Operation<unknown>): (outcome: 'cancelled' | 'too_late') => void {
+    let answer: (outcome: 'cancelled' | 'too_late') => void = () => undefined;
+    vi.spyOn(operation, 'cancel').mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    return (outcome) => answer(outcome);
+  }
+
+  it('drops the notice of a cancel answered after the user closed the dialog', async () => {
+    const first = operationWith('first-op');
+    const answer = pendingCancel(first);
+    const client = liveClient(first);
+    const { stop } = useBusyDialog({ client });
+    const firstBody = mount(TaskwireBusy, { props: kit.opened[0].props });
+
+    await cancelButtons(firstBody)[0].trigger('click');
+    kit.opened[0].resolve('close');
+    await vi.advanceTimersByTimeAsync(0);
+    client.set();
+    answer('too_late');
+    await vi.advanceTimersByTimeAsync(0);
+
+    client.set(operationWith('second-op'));
+    expect(kit.opened).toHaveLength(2);
+    const secondBody = mount(TaskwireBusy, { props: kit.opened[1].props });
+    await nextTick();
+    expect(secondBody.text()).not.toContain(NOTICE);
+    stop();
+  });
+
   it('shows no notice when the cancel took effect', async () => {
     const operation = operationWith('stopped');
     vi.spyOn(operation, 'cancel').mockResolvedValue('cancelled');

@@ -32,6 +32,9 @@ export interface TooLateNotice {
 export class CancelRequests {
   readonly #pending = new Set<string>();
 
+  /** Pending tokens whose `too_late` adds no notice: `dismissAll()` ran while they waited. */
+  readonly #silenced = new Set<string>();
+
   #notices: readonly TooLateNotice[] = [];
 
   readonly #listeners = new Set<() => void>();
@@ -61,12 +64,14 @@ export class CancelRequests {
     this.#notify();
     try {
       const outcome = await operation.cancel();
-      if (outcome === 'too_late' && !this.#notices.some((notice) => notice.token === token)) {
+      const wanted = !this.#silenced.has(token) && !this.#notices.some((notice) => notice.token === token);
+      if (outcome === 'too_late' && wanted) {
         this.#notices = [...this.#notices, { token, title: operation.title }];
       }
       return outcome;
     } finally {
       this.#pending.delete(token);
+      this.#silenced.delete(token);
       this.#notify();
     }
   }
@@ -79,8 +84,9 @@ export class CancelRequests {
     this.#notify();
   }
 
-  /** Remove every notice. */
+  /** Remove every notice, and the notices the pending cancels would add. */
   dismissAll(): void {
+    this.#pending.forEach((token) => this.#silenced.add(token));
     if (this.#notices.length === 0) return;
     this.#notices = [];
     this.#notify();
