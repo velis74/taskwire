@@ -8,6 +8,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.5.8] - 2026-12-02
 
+### Added
+
+- The progress document carries `cancellable`: the operation's `raise_on_cancel`, else
+  `settings.raise_on_cancel`, written by `operation()` in Python and TypeScript when it opens and fixed for the
+  operation's life (TW-CANCEL-012). An absent field and a `queued` document read `false`.
+- `canCancel(operation)` (TypeScript) tells a UI whether to offer a cancel: the handle is open, the operation is
+  `cancellable`, has reported a numeric percent at least once (`Operation.percentReported`, sticky), has not ended
+  and holds no uncollected result (TW-CANCEL-013).
+- `Operation.cancel()` resolves with a `CancelOutcome`, `'cancelled'` or `'too_late'` (TW-CANCEL-014). A 404, 409 or
+  410 gives `'too_late'` at once; after the 202 it resolves on the operation's terminal state: `'cancelled'` for
+  `cancelled`, `'too_late'` for `done`, `failed`, a parked result or a handle that closed first.
+- `TaskwireOperations` and the busy dialog body `TaskwireBusy` offer Cancel by `canCancel`; `TaskwireBusy` in each
+  call's row with `showCalls`, and in the body for a single listed call. A cancel answered `'too_late'` shows a
+  notice (`taskwire.cancel_too_late`) until the user dismisses it; the busy dialog stays open for it.
+
 ### Fixed
 
 - `raise_on_cancel` / `raiseOnCancel` given to a `subtask()` or `split()` child decides that child's calls: after a

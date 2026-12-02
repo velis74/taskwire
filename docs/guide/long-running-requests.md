@@ -128,6 +128,13 @@ the last one closes if `tw.busy.visible` still holds. A dialog opened above the 
 it open. The notice and button texts
 carry the keys `taskwire.unreachable` and `taskwire.try_now`.
 
+The body offers **Cancel** (`taskwire.cancel`) for a request whose operation satisfies
+`canCancel(operation)` (see [Offering a cancel in a UI](./cancellation.md#offering-a-cancel-in-a-ui)):
+in its row with `showCalls`, and in the body when `showCalls` is off and that request is the only one
+listed. A cancel answered `'too_late'` shows a notice (`taskwire.cancel_too_late`) with **Dismiss**,
+and the dialog stays open after the requests have ended until the user dismisses it or closes the
+dialog.
+
 ### A look of your own
 
 `useBusy()` returns `tw.busy` as a ref, for any component library:

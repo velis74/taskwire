@@ -891,7 +891,8 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   since `result_released` fires once per release. Test:
   `results_test.py::test_dismiss_running_returns_409_and_operation_continues`.
 - **TW-REST-009** Cancel MUST return `202`, not `200` — the cancel was *requested*; only the terminal
-  `cancelled` state confirms it happened.
+  `cancelled` state confirms it happened. The TypeScript handle reads that state for its caller
+  (TW-CANCEL-014).
 - **TW-REST-010** Polling cadence: base **400 ms** while anything in the register is `queued` or
   `running`; multiply by **1.5** up to a **5 s** ceiling when no entry's `rev` changed; reset to base
   on any change; poll at the ceiling while a dialog is open; poll at the ceiling as a heartbeat when
@@ -975,6 +976,34 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
 - **TW-CANCEL-011** A terminal write MUST withdraw the operation's open dialogs
   (`store.withdraw_dialogs`, TW-STORE-004) in the same step, so a dialog can never outlive the
   operation that asked it.
+- **TW-CANCEL-012** `operation()` MUST write `Progress.cancellable` with the document it opens or
+  continues: the operation's `raise_on_cancel` when it has one, else `settings.raise_on_cancel`, in
+  both languages (`raise_on_cancel=` in Python, `raiseOnCancel` in TypeScript). The value MUST NOT
+  change while the operation lives (TW-CANCEL-008); a per-call `raise_on_cancel` on `set()` does not
+  rewrite it. A reader MUST read an absent `cancellable` as `false`, and a `queued` document written
+  by `mark_queued()` or a call receipt (TW-CALL-003) carries `false` until `operation()` opens: a
+  UI offers no cancel to an operation that may not act on one.
+- **TW-CANCEL-013** **A UI MUST offer a cancel only for an operation for which
+  `canCancel(operation)` holds**, exported from `taskwire` and used by every shipped component
+  (TW-PKG-005, TW-PKG-006). It holds while the handle is open and has read a document, that document
+  is `cancellable` (TW-CANCEL-012), is not terminal and holds no uncollected result (TW-CANCEL-010),
+  and the handle has read a numeric `percent` at least once. The last condition is kept on the
+  handle as `percentReported`, a sticky flag: a later indeterminate stretch (`percent: null`) does not
+  clear it, and a handle that first reads an operation while it is indeterminate offers no cancel
+  until it reads a percent. An operation that reports no percent shows nothing that it reaches a
+  progress call, and a cancel waits for one (TW-CANCEL-009).
+- **TW-CANCEL-014** **The TypeScript `Operation.cancel()` MUST resolve with a `CancelOutcome`,
+  `'cancelled'` or `'too_late'`.** A `404`, a `409` (`taskwire.already_terminal`,
+  `taskwire.holds_an_uncollected_result`) or a `410` MUST resolve `'too_late'` at once. After the
+  `202` (TW-REST-009) it MUST resolve once the handle reads the outcome: `'cancelled'` for a
+  `cancelled` document, `'too_late'` for `done`, for `failed` and for a parked result. A `failed`
+  operation is never `'cancelled'`: its error stays on `progress.error` and on the handle's promise.
+  A handle that closes before a terminal document arrives (`close()`, the register dropping the
+  entry, `OperationGone`) MUST resolve `'too_late'`; on a closed handle `cancel()` sends nothing and
+  resolves from the last document it read. Any other error MUST reject. The outcome comes from the
+  handle's own reads, so it MUST be correct on every transport and every response timing: a
+  `202` answered at once, in the next macrotask or after a delay longer than the UI's animations and
+  debounces, and a rejected request.
 
 ### 2.18 Delivery decision (`TW-DEL-*`)
 
@@ -1167,7 +1196,7 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   | --- | --- |
   | `RedisStore` and the `twx:{ns}` backplane (TW-STORE-011) | the polling client and its ladder (TW-REST-010) |
   | the Celery worker entry (`TW-CELERY-*`) | the `/vue`, `/vuetify` and `/fastapi-viewsets` subpaths |
-  | the FastAPI / ASGI adapters (TW-REST-001) | `tw.register`, `tw.aggregate`, `tw.selected`, `tw.operations` |
+  | the FastAPI / ASGI adapters (TW-REST-001) | `tw.register`, `tw.aggregate`, `tw.selected`, `tw.operations`, `canCancel` and `CancelOutcome` (TW-CANCEL-013, TW-CANCEL-014) |
   | `MuxwsTransport`'s and `ViewsetEventsTransport`'s server side (`TW-WS-*`, `TW-EVT-*`) | the tab-hint rules (`TW-TAB-*`) |
   | the ambient reporter proxy (`TW-AMB-*`, see TW-SYM-004) | `tw.busy` and the call sources (TW-TS-022..TW-TS-026) |
   | the fastapi-viewsets call-tracking adapter, `TaskwireMiddleware` (TW-CALL-101..103, TW-CALL-105) | — |
@@ -1345,6 +1374,7 @@ taskwire MUST NOT attempt to validate. **TW-TXT-003** The dual form MUST NOT app
 | `result_kind` | string \| null | yes | null | declared at start; `null` = private operation (TW-PRIV-001) |
 | `origin_session` | string | yes | – | namespace at start time; audit only |
 | `origin_connection` | string \| null | yes | null | connection that started it; the private scope (TW-PRIV-003) |
+| `cancellable` | boolean | no | false | the operation acts on a cancel: its `raise_on_cancel`, written when `operation()` opens and fixed after (TW-CANCEL-012) |
 | `created_at` | RFC 3339 Z | yes | – | |
 | `updated_at` | RFC 3339 Z | yes | – | |
 
@@ -1713,8 +1743,8 @@ def check_taskwire_readers() -> None: ...      # warns, naming the call the user
 
 ```ts
 import {
-  use_taskwire, configure_taskwire, run, new_token, Taskwire, Operation,
-  type ProgressState, type DialogRequest, type Result, type Aggregate, type Text,
+  use_taskwire, configure_taskwire, run, new_token, Taskwire, Operation, canCancel,
+  type CancelOutcome, type ProgressState, type DialogRequest, type Result, type Aggregate, type Text,
 } from 'taskwire';
 
 function use_taskwire(basePath?: string, axiosInstance?: AxiosInstance): Taskwire;
@@ -1783,20 +1813,25 @@ class Operation<T> implements PromiseLike<T> {
   readonly result: Result | null;               // non-null while uncollected
   readonly startedHere: boolean;
   readonly progressDelivery: boolean;
+  readonly percentReported: boolean;            // a read document carried a numeric percent; sticky
   answer(button: string, values?: Record<string, unknown>): Promise<void>;
-  cancel(): Promise<void>;
+  cancel(): Promise<CancelOutcome>;             // TW-CANCEL-014
   collect(): Promise<Result>;                   // releases the result; 409 if there is none
   dismiss(): Promise<void>;                     // releases and discards; removes it for every tab
   show(): void; hide(): void;                   // this tab's visible collection; purely local
   mute(): void; unmute(): void; clearOverride(): void;
   close(): void;                                // automatic on a terminal state
 }
+
+type CancelOutcome = 'cancelled' | 'too_late';
+function canCancel(operation: Operation<unknown>): boolean;   // TW-CANCEL-013
 ```
 
 A handle closes on the terminal state: its poller is released and `answer`, `cancel`, `collect` and
-`dismiss` become quiet no-ops. `show`, `hide` and the override map MUST keep working on a closed
-handle: they reach no server, and the row `progressUi.failureLinger` keeps after a failure is a
-closed handle, which `hide()` can remove before its timer expires.
+`dismiss` send nothing; `cancel` resolves from the last document read (TW-CANCEL-014). `show`,
+`hide` and the override map MUST keep working on a closed handle: they reach no server, and the row
+`progressUi.failureLinger` keeps after a failure is a closed handle, which `hide()` can remove
+before its timer expires.
 
 ### 5.5a TypeScript — the operating half (TW-SYM-001)
 
@@ -1819,7 +1854,7 @@ function operation<T>(
     data?: Record<string, unknown> | null;
     resultKind?: string | null;                 // absent = a private operation (TW-PRIV-001)
     connection?: string | null;                 // origin_connection (TW-PRIV-003)
-    raiseOnCancel?: boolean;
+    raiseOnCancel?: boolean;                    // written as progress.cancellable (TW-CANCEL-012)
     clock?: () => number;                       // seconds, monotonic
     settings?: Partial<ReporterSettings>;       // per-operation overrides of §8.1
   },
@@ -1886,7 +1921,7 @@ function use_operation(token: string | { token: string; basePath?: string; axios
   { progress: Ref<Progress | null>; dialog: Ref<DialogRequest | null>;
     isRunning: ComputedRef<boolean>; isDone: ComputedRef<boolean>;
     answer(button: string, values?: Record<string, unknown>): Promise<void>;
-    cancel(): Promise<void> };
+    cancel(): Promise<CancelOutcome> };
 function use_operations(options?: TaskwireOptions): Ref<Operation<unknown>[]>;
 function use_register(options?: TaskwireOptions):
                          { entries: Ref<Operation<unknown>[]>; aggregate: Ref<Aggregate | null>;
@@ -2040,15 +2075,24 @@ function use_register(options?: TaskwireOptions):
   404, `show()`, `collect()`, `dismiss()` and a per-entry cancel. It MUST NOT draw a bar for the
   aggregate, because the aggregate has no percentage to draw.
 - **TW-PKG-005** `taskwire/vuetify` MUST ship `TaskwireOperations`, which lists `tw.register` with
-  each entry's own percentage, selects an entry (`tw.select`), and offers cancel on an entry that
-  has not ended and holds no result, and collect and dismiss on one that holds a result. It MUST NOT
-  draw a percentage derived across operations (TW-REG-011).
+  each entry's own percentage, selects an entry (`tw.select`), and offers cancel on an entry for
+  which `canCancel` holds (TW-CANCEL-013) and no cancel of the component waits for its outcome, and
+  collect and dismiss on one that holds a result. A cancel answered `'too_late'` (TW-CANCEL-014)
+  MUST show a notice (`taskwire.cancel_too_late`) with the operation's title until the user
+  dismisses it, also after the entry has left the register. It MUST NOT draw a percentage derived
+  across operations (TW-REG-011).
 - **TW-PKG-006** `taskwire/vuetify` MUST ship `useBusyDialog(options?)`, which opens one modal
   through the modal kit's `custom()`, with the body passed as a component, when `tw.busy.visible`
   becomes true and closes it when it becomes false, and is called by the application or not at all
   (TW-TS-022). Its default body,
   `TaskwireBusy`, MUST draw `busy.percent` (indeterminate when `null`) and `busy.label`, and while
-  `busy.unreachable` holds a notice with an action that calls `tw.retryNow()`. It MUST open the
+  `busy.unreachable` holds a notice with an action that calls `tw.retryNow()`. It MUST offer a
+  cancel for a listed call whose operation satisfies `canCancel` (TW-CANCEL-013) and has no cancel of
+  the body waiting for its outcome: in the call's row with `showCalls`, and in the body when
+  `showCalls` is false and `busy.calls` holds that one call alone. A cancel answered `'too_late'`
+  MUST show the notice of TW-PKG-005 until the user dismisses it, and the dialog MUST stay open,
+  after `visible` turns false, while a cancel of its body waits for its outcome or a notice is shown.
+  It MUST open the
   dialog only while the kit's `modal.openCount` is 0, and while `visible` holds and no busy dialog is
   open MUST open it as soon as `openCount` drops to 0; a dialog opened above the busy dialog MUST NOT
   close it. A dialog the user closes MUST stay closed until `visible` has been false once. Tests:
