@@ -111,6 +111,8 @@ function openingProgress(options: OperationIdentity & { state: ProgressState; ns
     resultKind: options.resultKind ?? null,
     originSession: options.ns,
     originConnection: options.connection ?? null,
+    // A `queued` document offers no cancel; `operationScope()` writes the operation's policy.
+    cancellable: false,
     createdAt: stamp,
     updatedAt: stamp,
   };
@@ -208,6 +210,8 @@ export async function operationScope(opts: OperationOptions): Promise<OperationS
   } else {
     progress = openingProgress({ state: 'running', ns, ...identityOf(opts) });
   }
+  // `cancellable` is the opening policy: the operation-level one, else the settings' (TW-CANCEL-008).
+  progress.cancellable = opts.raiseOnCancel ?? settings.raiseOnCancel;
 
   const reporter = new Reporter({
     key: k,

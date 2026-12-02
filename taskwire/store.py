@@ -278,6 +278,7 @@ class MemoryStore(TaskwireStore):
                 result_kind=progress.result_kind,
                 origin_session=progress.origin_session,
                 origin_connection=progress.origin_connection,
+                cancellable=progress.cancellable,
                 created_at=progress.created_at,
                 updated_at=progress.updated_at,
             )

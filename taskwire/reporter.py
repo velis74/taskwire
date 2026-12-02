@@ -826,6 +826,8 @@ class OperationScope:
                 result_kind=self._result_kind,
                 connection=self._connection,
             )
+        # TW-CANCEL-012: the resolved `raise_on_cancel`, fixed for the operation's life (TW-CANCEL-008).
+        progress.cancellable = settings.raise_on_cancel if self._raise_on_cancel is None else self._raise_on_cancel
 
         self._reporter = Reporter(
             key=k,
