@@ -1916,7 +1916,10 @@ function use_register(options?: TaskwireOptions):
   `dialog.open` and its terminal envelope (TW-CORE-002, TW-TS-009). The exception is a token this
   page minted (`run()`,
   `trackCall()`, `tw.busy`): its operation starts with this page's request, so the server publishes
-  every state it reaches to the namespace (TW-THR-008), and a healthy transport owes it no read. A
+  every state it reaches to the namespace (TW-THR-008), and a healthy transport owes it no read,
+  with one exception: a `run()` token nothing was pushed for by the time `fn`'s promise settles MUST
+  be read once after the ladder's ceiling (§8.2), and again after each further ceiling while that
+  read fails, so an operation that was never written is dropped silently (TW-TS-004). A
   resync (`onResync`) reads every token once, minted or not: it recovers what was pushed while the
   socket was down. Tests: `client.spec.ts`, `register.spec.ts`.
 
@@ -1949,9 +1952,9 @@ function use_register(options?: TaskwireOptions):
   inside `progressUi.delay` never enters `tw.operations`. With one it MUST NOT read: a token nothing
   was pushed for is dropped silently (the call ended inside the push delay, TW-THR-008, or was not
   tracked), and one that is not terminal waits for its terminal envelope and is read once after the
-  ladder's ceiling (§8.2) if none arrived. A call made inside `run()` is
-  tracked under `run()`'s token (TW-CALL-001) and is followed through `run()`'s handle. A `call`
-  without a string `key` MUST be refused with a `TypeError`.
+  ladder's ceiling (§8.2) if none arrived, again after each further ceiling while that read fails.
+  A call made inside `run()` is tracked under `run()`'s token (TW-CALL-001) and is followed through
+  `run()`'s handle. A `call` without a string `key` MUST be refused with a `TypeError`.
   `tw.awaitCall(call, handler, options?)` MUST register the same handler and resolve or reject
   exactly as `call`. Tests: `client.spec.ts::trackCall follows a viewset call under its key`.
 - **TW-TS-020** **`attachMuxws` and `attachViewsetEvents` MUST register an open interceptor on the peer** (muxws

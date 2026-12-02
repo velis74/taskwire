@@ -51,6 +51,43 @@ test('a question opens in a modal dialog with the declared buttons, and a click 
   await expect(dialogWith(page, 'GRID does not reconcile')).toBeVisible({ timeout: 15_000 });
 });
 
+/**
+ * When the reply to a question answers: at once, after one more hop through the browser's network stack, later than
+ * every client delay, or with a server error the first time.
+ */
+const REPLY_TIMINGS = ['immediate', 'macrotask', 'delayed', 'error'] as const;
+
+for (const timing of REPLY_TIMINGS) {
+  test(`the job goes on once the reply to a question lands, answered ${timing}`, async ({ page }) => {
+    let failed = 0;
+    if (timing !== 'immediate') {
+      await page.route('**/taskwire/*/dialogs/*', async (route) => {
+        if (timing === 'error' && failed === 0) {
+          failed += 1;
+          await route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail": "unavailable"}' });
+          return;
+        }
+        if (timing === 'delayed') await new Promise((resolve) => setTimeout(resolve, 6000));
+        await route.continue();
+      });
+    }
+    await openInVuetifyMode(page);
+    await startJob(page, 'Reconcile positions');
+
+    const first = dialogWith(page, 'CIRQ does not reconcile');
+    await expect(first).toBeVisible({ timeout: 15_000 });
+    await first.getByRole('button', { name: 'Keep custodian (19,875)' }).click();
+
+    if (timing === 'error') {
+      // The failed reply answered nothing: the question is presented again and a second click answers it.
+      await expect(first).toBeVisible({ timeout: 15_000 });
+      await first.getByRole('button', { name: 'Keep custodian (19,875)' }).click();
+    }
+    await expect(first).toBeHidden();
+    await expect(dialogWith(page, 'GRID does not reconcile')).toBeVisible({ timeout: 25_000 });
+  });
+}
+
 test('the keyboard answers a question: Tab to a button and Enter', async ({ page }) => {
   await openInVuetifyMode(page);
   await startJob(page, 'Reconcile positions');

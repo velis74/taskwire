@@ -1,0 +1,451 @@
+/**
+ * Every scenario that waits on an answer - the application's own request inside `run()`, the
+ * server's reads and writes, the dialog the application presents - runs with each timing that
+ * answer has in real use: at once, on the next macrotask, later than every client delay, and as a
+ * failure.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { axiosCallSource } from '../busy/base/axios-call-source';
+import { resetTaskwireConfig, taskwireConfig } from '../client/config';
+import { Taskwire } from '../client/taskwire';
+import { DEFAULT_BASE_PATH } from '../client/types';
+import { attachMuxws } from '../muxws/muxws';
+import type { Operation } from '../operation/base/operation';
+import { DEFAULT_POLL_SETTINGS } from '../poll/poll';
+import { new_token } from '../reporter/operation-scope';
+import { DialogPresenter } from '../tab-hints/base/dialog-presenter';
+import { answerAt, DELAYED_MS, RESULT_WIRE, TIMINGS, TimedServer } from '../test-helpers/timed-server';
+
+const DIALOG = '5b0c8f7e-2222-4a7d-9c2e-5f5b6a7c8d90';
+
+/** Long enough for any answer at any timing, and for the ladder to read again after it. */
+const SETTLE_MS = 3 * DELAYED_MS;
+
+let server: TimedServer;
+let tw: Taskwire;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  resetTaskwireConfig();
+  server = new TimedServer();
+  tw = new Taskwire(DEFAULT_BASE_PATH, server.http);
+});
+
+afterEach(() => {
+  tw.dispose();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** What a promise came to, without letting a rejection go unhandled. */
+function outcomeOf<T>(promise: PromiseLike<T>): {
+  state: 'pending' | 'resolved' | 'rejected';
+  value?: T;
+  reason?: any;
+} {
+  const outcome: { state: 'pending' | 'resolved' | 'rejected'; value?: T; reason?: any } = { state: 'pending' };
+  promise.then(
+    (value) => {
+      outcome.state = 'resolved';
+      outcome.value = value;
+    },
+    (reason) => {
+      outcome.state = 'rejected';
+      outcome.reason = reason;
+    },
+  );
+  return outcome;
+}
+
+/**
+ * Start an operation through the application's endpoint, answered at once, and read it. The handle
+ * is wrapped: an `async` function returning a thenable would await it.
+ */
+async function started(): Promise<{ op: Operation<unknown> }> {
+  const op: Operation<unknown> = tw.run<unknown>(() => server.http.post('/jobs'));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(op.progress?.state).toBe('queued');
+  return { op };
+}
+
+/**
+ * Advance until a read of `token` has gone out and not come back: the user acts while one is on the
+ * wire. Reads answered at once never are; for those this returns right after one went out.
+ */
+async function readInFlight(token: string): Promise<void> {
+  const read = `get ${DEFAULT_BASE_PATH}/${token}`;
+  const sent = server.requests.filter((request) => request === read).length;
+  for (let waited = 0; waited < 2 * DEFAULT_POLL_SETTINGS.ceilingMs; waited += 10) {
+    if (server.inFlight.includes(read)) return;
+    if (server.requests.filter((request) => request === read).length > sent) return;
+    await vi.advanceTimersByTimeAsync(10);
+  }
+  throw new Error('no read went out');
+}
+
+/** A running job that commits progress every 100 ms, as a reporter does. */
+function keepReporting(token: string): () => void {
+  let percent = 0;
+  const timer = setInterval(() => {
+    percent = (percent + 1) % 100;
+    server.commit(token, 'running', { percent });
+  }, 100);
+  return () => clearInterval(timer);
+}
+
+describe('run(fn): the application request answers at every timing', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    it.each(TIMINGS)('the request answers %s', async (jobTiming) => {
+      server.jobTiming = jobTiming;
+      server.readTiming = readTiming;
+      const op = tw.run(() => server.http.post('/jobs'));
+      const awaited = outcomeOf(op);
+      const token = op.token;
+
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      if (jobTiming === 'error') {
+        // The request failed and wrote nothing: the handle rejects with the request's error and is
+        // dropped once a read finds no document.
+        expect(awaited.state).toBe('rejected');
+        expect(awaited.reason?.response?.status).toBe(500);
+        if (readTiming !== 'error') {
+          expect(op.closed).toBe(true);
+          expect(tw.operations).toEqual([]);
+        }
+        return;
+      }
+      expect(awaited.state).toBe('resolved');
+      expect((awaited.value as { data: { token: string } }).data.token).toBe(token);
+
+      // The job runs, reports, holds a result, and the reads catch up.
+      server.readTiming = readTiming === 'error' ? 'immediate' : readTiming;
+      server.commit(token, 'running', { percent: 50 });
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      expect(op.progress?.percent).toBe(50);
+      expect(tw.operations).toContain(op);
+
+      server.commit(token, 'waiting_input', { percent: 100, result: RESULT_WIRE });
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      expect(op.result?.kind).toBe('acme.report');
+      expect(op.closed).toBe(false);
+    });
+  });
+});
+
+describe('answer(): the reply and the reads answer at every timing', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    it.each(TIMINGS)('the reply answers %s', async (writeTiming) => {
+      const { op } = await started();
+      server.ask(op.token, DIALOG);
+      server.commit(op.token, 'running', { percent: 1 });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(op.dialog?.id).toBe(DIALOG);
+
+      const stop = keepReporting(op.token);
+      server.readTiming = readTiming;
+      server.writeTiming = writeTiming;
+      await readInFlight(op.token);
+
+      const answered = outcomeOf(op.answer('yes'));
+      const reopened: string[] = [];
+      op.onChange((changed) => {
+        if (answered.state === 'resolved' && changed.dialog !== null) reopened.push(changed.dialog.id);
+      });
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      stop();
+
+      if (writeTiming === 'error') {
+        // Not answered: the question stays open for another try.
+        expect(answered.state).toBe('rejected');
+        expect(server.replies).toEqual([]);
+        expect(op.dialog?.id).toBe(DIALOG);
+        return;
+      }
+      expect(answered.state).toBe('resolved');
+      expect(server.replies).toEqual([`${op.token}/${DIALOG}/yes`]);
+      // An answered question never comes back (TW-REV-007), whatever a read issued before the
+      // answer carries.
+      expect(op.dialog).toBeNull();
+      expect(reopened).toEqual([]);
+      expect(op.progress?.state).toBe('running');
+    });
+  });
+});
+
+describe('DialogPresenter: present() answers at every timing', () => {
+  describe.each(TIMINGS)('present() answers %s', (presentTiming) => {
+    it('answers the question with the chosen button, once', async () => {
+      const { op } = await started();
+      const shown: string[] = [];
+      const presenter = new DialogPresenter({
+        client: tw,
+        present: (_operation, dialog) => {
+          shown.push(dialog.id);
+          return answerAt<string | null>(presentTiming, 'yes');
+        },
+      });
+      server.ask(op.token, DIALOG);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      presenter.dispose();
+
+      expect(shown).toEqual([DIALOG]);
+      if (presentTiming === 'error') {
+        // A rejection is a dialog closed without a choice: nothing is answered.
+        expect(server.replies).toEqual([]);
+        expect(op.dialog?.id).toBe(DIALOG);
+        return;
+      }
+      expect(server.replies).toEqual([`${op.token}/${DIALOG}/yes`]);
+      expect(op.dialog).toBeNull();
+    });
+
+    it('answers nothing for a question withdrawn while it is on screen', async () => {
+      const { op } = await started();
+      let signal: AbortSignal | null = null;
+      const presenter = new DialogPresenter({
+        client: tw,
+        present: (_operation, _dialog, withdrawn) => {
+          signal = withdrawn;
+          // The user answers only after the question was withdrawn.
+          return new Promise((resolve) => {
+            withdrawn.addEventListener('abort', () => {
+              void answerAt<string | null>(presentTiming, 'yes').then(resolve, () => resolve(null));
+            });
+          });
+        },
+      });
+      server.ask(op.token, DIALOG);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(signal).not.toBeNull();
+
+      server.commit(op.token, 'cancelled');
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      presenter.dispose();
+
+      expect(signal!.aborted).toBe(true);
+      expect(server.replies).toEqual([]);
+      expect(server.requests.filter((request) => request.includes('/dialogs/'))).toEqual([]);
+    });
+  });
+});
+
+describe('collect(): the release answers at every timing', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    it.each(TIMINGS)('the release answers %s', async (writeTiming) => {
+      const { op } = await started();
+      server.commit(op.token, 'waiting_input', { percent: 100, result: RESULT_WIRE });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(op.result?.kind).toBe('acme.report');
+
+      server.readTiming = readTiming;
+      server.writeTiming = writeTiming;
+      await readInFlight(op.token);
+      const collected = outcomeOf(op.collect());
+      const resurfaced: unknown[] = [];
+      op.onChange((changed) => {
+        if (collected.state === 'resolved' && changed.result !== null) resurfaced.push(changed.result);
+      });
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+      if (writeTiming === 'error') {
+        expect(collected.state).toBe('rejected');
+        expect(server.releases).toEqual([]);
+        expect(op.result?.kind).toBe('acme.report');
+        return;
+      }
+      expect(collected.state).toBe('resolved');
+      expect((collected.value as { kind: string }).kind).toBe('acme.report');
+      expect(server.releases).toEqual([op.token]);
+      expect(op.result).toBeNull();
+      expect(resurfaced).toEqual([]);
+      if (readTiming !== 'error') {
+        expect(op.progress?.state).toBe('done');
+        expect(op.closed).toBe(true);
+      }
+    });
+  });
+});
+
+describe('tw.busy: an axios call settles at every timing', () => {
+  it.each(TIMINGS)('the call answers %s', async (jobTiming) => {
+    server.jobTiming = jobTiming;
+    tw.attachCalls(axiosCallSource(server.http));
+    const seen: boolean[] = [];
+    tw.onBusyChange((state) => seen.push(state.visible));
+
+    const op = tw.run(() => server.http.post('/jobs'));
+    const awaited = outcomeOf(op);
+    await vi.advanceTimersByTimeAsync(DELAYED_MS - 1);
+    // Visible only while a call is older than `progressUi.delay`.
+    expect(tw.busy.visible).toBe(jobTiming === 'delayed');
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+    expect(awaited.state).toBe(jobTiming === 'error' ? 'rejected' : 'resolved');
+    expect(tw.busy.visible).toBe(false);
+    expect(tw.busy.calls).toEqual([]);
+    expect(seen.includes(true)).toBe(jobTiming === 'delayed');
+  });
+});
+
+describe('DialogPresenter: the reply to the chosen button fails', () => {
+  it('presents the question again, so it can still be answered', async () => {
+    const { op } = await started();
+    const shown: string[] = [];
+    const presenter = new DialogPresenter({
+      client: tw,
+      present: (_operation, dialog) => {
+        shown.push(dialog.id);
+        // The server recovers before the user answers the second time.
+        if (shown.length > 1) server.writeTiming = 'immediate';
+        return Promise.resolve('yes');
+      },
+    });
+    server.writeTiming = 'error';
+    server.ask(op.token, DIALOG);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    presenter.dispose();
+
+    expect(shown).toEqual([DIALOG, DIALOG]);
+    expect(server.replies).toEqual([`${op.token}/${DIALOG}/yes`]);
+    expect(op.dialog).toBeNull();
+  });
+
+  it('presents it again at most once per dialogAdoptDelay while the server keeps failing', async () => {
+    const { op } = await started();
+    let shown = 0;
+    const presenter = new DialogPresenter({
+      client: tw,
+      present: () => {
+        shown += 1;
+        return Promise.resolve('yes');
+      },
+    });
+    server.writeTiming = 'error';
+    server.ask(op.token, DIALOG);
+    await vi.advanceTimersByTimeAsync(10 * taskwireConfig().dialogAdoptDelay - 1);
+    presenter.dispose();
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+    expect(shown).toBeGreaterThan(1);
+    expect(shown).toBeLessThanOrEqual(10);
+    expect(server.requests.filter((request) => request.includes('/dialogs/'))).toHaveLength(shown);
+    expect(op.dialog?.id).toBe(DIALOG);
+  });
+});
+
+describe('tw.busy: a tracked call and its operation answer at every timing', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    it.each(TIMINGS)('the call answers %s', async (callTiming) => {
+      tw.attachCalls(axiosCallSource(server.http));
+      const percents: (number | null)[] = [];
+      tw.onBusyChange((state) => percents.push(state.percent));
+      server.readTiming = readTiming;
+      server.jobTiming = callTiming;
+
+      const key = new_token();
+      const call = outcomeOf(server.http.post('/jobs', undefined, { headers: { 'Idempotency-Key': `"${key}"` } }));
+      server.start(key);
+      server.commit(key, 'running', { percent: 40 });
+      await vi.advanceTimersByTimeAsync(DELAYED_MS - 1);
+      expect(tw.busy.visible).toBe(callTiming === 'delayed');
+      // The action ends before its reply goes out.
+      server.commit(key, 'done', { percent: 100 });
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+      expect(call.state).toBe(callTiming === 'error' ? 'rejected' : 'resolved');
+      expect(tw.busy).toMatchObject({ visible: false, calls: [], percent: null });
+      // A read slower than the call itself lands after the call has left the indicator.
+      if (callTiming === 'delayed' && ['immediate', 'macrotask'].includes(readTiming)) expect(percents).toContain(40);
+
+      // Once the call is over, its token is no longer read.
+      server.readTiming = 'immediate';
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      const reads = server.requests.length;
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      expect(server.requests.length).toBe(reads);
+    });
+  });
+});
+
+/** A muxws peer reduced to what `attachMuxws` uses: the test pushes, and the socket stays open. */
+class PushingPeer {
+  private handler: ((payload: unknown, stream: { headers: Record<string, unknown> }) => void) | null = null;
+
+  isOpen = true;
+
+  interceptOpen(): () => void {
+    return () => undefined;
+  }
+
+  onStream(handler: (payload: unknown, stream: { headers: Record<string, unknown> }) => void): void {
+    this.handler = handler;
+  }
+
+  onClose(): void {}
+
+  onReconnect(): void {}
+
+  async request(): Promise<unknown> {
+    return { v: 1, status: 0, connection: 'conn-1' };
+  }
+
+  /** Push the document the server holds for `token`, as the server's commit publishes it. */
+  publish(token: string): void {
+    const stored = server.operations.get(token);
+    if (stored === undefined) return;
+    this.handler?.({ v: 1, token, rev: stored.rev, kind: 'progress', body: stored.progress }, { headers: {} });
+  }
+}
+
+describe('attachMuxws: run(fn) answers at every timing while the socket carries the pushes', () => {
+  it.each(TIMINGS)('the request answers %s', async (jobTiming) => {
+    const peer = new PushingPeer();
+    attachMuxws(tw, peer as never, { routeCalls: false });
+    server.jobTiming = jobTiming;
+
+    const op = tw.run(() => server.http.post('/jobs'));
+    const awaited = outcomeOf(op);
+    // The first push of a new operation waits out the server's push delay.
+    await vi.advanceTimersByTimeAsync(250);
+    peer.publish(op.token);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+    if (jobTiming === 'error') {
+      // Nothing was written and nothing will be pushed: the handle is dropped, not left on screen.
+      expect(awaited.state).toBe('rejected');
+      expect(op.closed).toBe(true);
+      expect(tw.operations).toEqual([]);
+      return;
+    }
+    expect(awaited.state).toBe('resolved');
+    expect(op.progress?.state).toBe('queued');
+    server.commit(op.token, 'running', { percent: 70 });
+    peer.publish(op.token);
+    expect(op.progress?.percent).toBe(70);
+    server.commit(op.token, 'done', { percent: 100 });
+    peer.publish(op.token);
+    expect(op.closed).toBe(true);
+  });
+
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    it.each(TIMINGS)('a request the server does not track answers %s', async (jobTiming) => {
+      attachMuxws(tw, new PushingPeer() as never, { routeCalls: false });
+      server.jobTiming = jobTiming;
+      server.readTiming = readTiming;
+
+      const op = tw.run(() => server.http.post('/plain'));
+      const awaited = outcomeOf(op);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      expect(awaited.state).toBe(jobTiming === 'error' ? 'rejected' : 'resolved');
+
+      // The server answers reads again; no operation, so no progress row is left behind.
+      server.readTiming = 'immediate';
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      expect(op.closed).toBe(true);
+      expect(tw.operations).toEqual([]);
+    });
+  });
+});

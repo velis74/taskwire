@@ -65,6 +65,12 @@ export class TokenPoller {
 
   private lastRev: number | null = null;
 
+  /**
+   * While suspended: a read after the ladder's ceiling is still owed while this holds. A read that
+   * fails with anything but `404` is repeated after another ceiling.
+   */
+  private owedAfterCeiling: (() => boolean) | null = null;
+
   private handle: Operation<unknown> | null = null;
 
   private readonly subscriptions = new Set<PollSubscription>();
@@ -107,11 +113,28 @@ export class TokenPoller {
       this.vanish();
       return;
     }
-    if (this.latest !== null && isTerminal(this.latest.progress)) return;
+    this.readAfterCeiling(() => this.latest === null || !isTerminal(this.latest.progress));
+  }
+
+  /**
+   * `run()`'s `fn` settled (TW-TS-004). Without a healthy transport the ladder decides it. With one,
+   * a token nothing was pushed for is read once after the ladder's ceiling: an operation that exists
+   * has published a write by then (TW-THR-008), and a read that finds no document drops the handle
+   * silently.
+   */
+  fnSettled(): void {
+    if (this.stopped || !this.suspended || this.seen) return;
+    this.readAfterCeiling(() => !this.seen);
+  }
+
+  /** While suspended, read once after the ladder's ceiling if `owed()` still holds then. */
+  private readAfterCeiling(owed: () => boolean): void {
+    if (!owed()) return;
+    this.owedAfterCeiling = owed;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.readNow(true);
+      if (owed()) this.readNow(true);
     }, DEFAULT_POLL_SETTINGS.ceilingMs);
   }
 
@@ -119,6 +142,7 @@ export class TokenPoller {
   setSuspended(suspended: boolean): void {
     if (this.suspended === suspended || this.stopped) return;
     this.suspended = suspended;
+    this.owedAfterCeiling = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     if (suspended) {
@@ -211,6 +235,7 @@ export class TokenPoller {
     const previousRev = this.lastRev;
     let snapshot: Snapshot | null = null;
     let absent = false;
+    let failed = false;
     this.reading = true;
     try {
       snapshot = parseSnapshot(await this.client.calls.snapshot(this.token));
@@ -218,7 +243,10 @@ export class TokenPoller {
       // A 404 (unknown, expired or another namespace's token) is an absence. Any other failure is
       // reported and the loop continues.
       if (statusOf(error) === 404) absent = true;
-      else this.emitError(error);
+      else {
+        failed = true;
+        this.emitError(error);
+      }
     } finally {
       this.reading = false;
     }
@@ -241,8 +269,10 @@ export class TokenPoller {
       this.readNow(true);
       return;
     }
-    // A read that lands while suspended schedules nothing; resuming does.
+    // A read that lands while suspended schedules nothing, except a failed read still owed after the
+    // ceiling; resuming does.
     if (!this.suspended) this.schedule(snapshot, previousRev);
+    else if (failed && this.owedAfterCeiling !== null) this.readAfterCeiling(this.owedAfterCeiling);
   }
 
   private deliver(snapshot: Snapshot): void {

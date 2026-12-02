@@ -255,6 +255,7 @@ export class Taskwire implements OperationHost, RegisterClient {
     const settled = (): void => {
       poller.searchIsOver();
       if (readOnSettle) poller.callSettled();
+      else poller.fnSettled();
     };
     // The server writes `queued` before it replies (TW-CORE-007), so on a reply the register already
     // lists a shared operation: read it (TW-REG-006). A private one (no `resultKind`) is never in it

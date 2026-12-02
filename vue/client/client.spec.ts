@@ -696,14 +696,40 @@ describe('trackCall follows a viewset call under its key (TW-TS-019)', () => {
     expect(tw.handle(token)).toBeNull();
   });
 
-  it('reads nothing for a run() token while a transport holds the ladder (TW-TS-007)', async () => {
+  it('reads nothing for a pushed run() token while a transport holds the ladder (TW-TS-007)', async () => {
+    server.handler = () => ({ status: 404 });
+    let deliver: (envelope: Envelope) => void = () => undefined;
+    tw.attachTransport({
+      subscribe: (listener) => {
+        deliver = listener;
+        return () => undefined;
+      },
+    });
+
+    const handle = tw.run(async () => undefined);
+    const { token } = handle;
+    deliver({ v: 2, token, rev: 2, kind: 'snapshot', body: snapshotPayload(token, 'running', { rev: 2 }) });
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(server.polls(token)).toHaveLength(0);
+    expect(handle.closed).toBe(false);
+  });
+
+  it('reads a run() token nothing was pushed for once, after the ceiling, and drops it (TW-TS-004)', async () => {
     server.handler = () => ({ status: 404 });
     tw.attachTransport({ subscribe: () => () => undefined });
 
-    const { token } = tw.run(async () => undefined);
-    await vi.advanceTimersByTimeAsync(10_000);
+    const handle = tw.run(async () => {
+      throw new Error('refused');
+    });
+    handle.then(undefined, () => undefined);
+    await vi.advanceTimersByTimeAsync(CEILING - 1);
+    expect(server.polls(handle.token)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(30_000);
 
-    expect(server.polls(token)).toHaveLength(0);
+    expect(server.polls(handle.token)).toHaveLength(1);
+    expect(handle.closed).toBe(true);
+    expect(tw.operations).toEqual([]);
   });
 
   it('shows a call in tw.operations only once progressUi.delay has passed (§4.3)', async () => {
