@@ -967,7 +967,6 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
 - **TW-CANCEL-007** Cancelling a token blocked on a dialog MUST push a cancellation sentinel onto the
   dialog reply list so the worker wakes immediately. Test:
   `cancel_test.py::test_cancel_wakes_dialog_blocked_worker`.
-- **TW-CANCEL-008** `raise_on_cancel` MUST be fixed for the life of the operation.
 - **TW-CANCEL-009** Cancellation is cooperative and cannot interrupt blocking code. taskwire MUST
   NOT revoke Celery tasks, send signals or kill threads.
 - **TW-CANCEL-010** An operation in `waiting_input` because it holds an **uncollected result** MUST

@@ -316,9 +316,8 @@ export class Reporter {
   }
 
   /**
-   * TW-CANCEL-003: this reporter's policy, decided by its own value, else the nearest ancestor's,
-   * else `settings.raiseOnCancel`. TW-CANCEL-008: fixed for the life of the operation once `set()`
-   * has been given one.
+   * TW-CANCEL-003: this reporter's policy, resolved at each read: its own value (the last one
+   * `set()` was given), else the nearest ancestor's, else `settings.raiseOnCancel`.
    */
   get raiseOnCancel(): boolean {
     return this.ownRaiseOnCancel ?? this.parent?.raiseOnCancel ?? this.settings.raiseOnCancel;
