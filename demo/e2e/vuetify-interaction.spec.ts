@@ -204,15 +204,15 @@ test('a cancel that reaches the server after the job finished shows the too-late
   await cancel.click();
   await expect.poll(() => held !== null).toBe(true);
 
-  // The export runs to the end and parks its download; the cancel is still on its way.
+  // The export runs to the end and parks its download while the cancel is still on its way: the parked result
+  // decides the outcome, so the page says too late without waiting for the answer (TW-CANCEL-014).
   const finished = operationsRow(page, 'Exporting trade blotter');
   await expect(finished.getByRole('button', { name: 'Collect', exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(TOO_LATE)).toHaveCount(0);
-
-  // The server refuses it with 409: too late, and the page says so until the user dismisses it.
-  await held!.continue();
   const notice = tooLateNotice(page);
   await expect(notice).toBeVisible({ timeout: 15_000 });
+
+  // The server refuses the cancel with 409; the notice stays until the user dismisses it.
+  await held!.continue();
   await page.waitForTimeout(1000);
   await expect(notice).toBeVisible();
   await notice.getByRole('button', { name: 'Dismiss', exact: true }).click();
