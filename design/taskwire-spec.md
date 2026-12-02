@@ -1024,6 +1024,7 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   `response-timing.spec.ts::cancel(): a register entry whose accepted cancel is never answered`,
   `response-timing.spec.ts::cancel(): a register entry whose accepted cancel fails as a network error`,
   `response-timing.spec.ts::cancel(): a register entry whose cancel is rejected`,
+  `response-timing.spec.ts::cancel(): a close() while an accepted cancel is never answered`,
   `response-timing.spec.ts::cancel(): a refused cancel at every timing of its answer`,
   `operation.spec.ts::a close() while a cancel waits takes effect once the terminal document decides the outcome`.
 

@@ -477,7 +477,8 @@ export class Operation<T> implements PromiseLike<T> {
   /**
    * Stop watching: releases the poller and disables the four writes. Automatic on a terminal state;
    * idempotent. `show`, `hide` and the override map keep working. While a `cancel()` waits for its
-   * outcome the handle stays open and closes once the outcome is known (TW-CANCEL-014).
+   * outcome the handle stays open and closes once the outcome is known, also while the request is
+   * unanswered (TW-CANCEL-014).
    */
   close(): void {
     if (this.#cancelsWaiting > 0) {

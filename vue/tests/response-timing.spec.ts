@@ -705,6 +705,36 @@ describe('cancel(): a register entry whose accepted cancel is never answered', (
   });
 });
 
+describe('cancel(): a close() while an accepted cancel is never answered', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    it('takes effect once the terminal document arrives, and the token is read no more', async () => {
+      const { op } = await adopted();
+      server.readTiming = readTiming;
+      server.lostWriteAnswer = 'never';
+      const stop = worker(op.token, 'cancelled', false, QUICK_CLEAN_UP_MS);
+      try {
+        const outcome = outcomeOf(op.cancel());
+        await vi.advanceTimersByTimeAsync(50);
+        op.close();
+        expect(op.closed).toBe(false);
+        await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+        server.readTiming = 'immediate';
+        await vi.advanceTimersByTimeAsync(2 * DEFAULT_POLL_SETTINGS.ceilingMs);
+
+        expect(outcome.state).toBe('resolved');
+        expect(outcome.value).toBe('cancelled');
+        expect(op.closed).toBe(true);
+        const read = `get ${DEFAULT_BASE_PATH}/${op.token}`;
+        const reads = server.requests.filter((request) => request === read).length;
+        await vi.advanceTimersByTimeAsync(4 * DEFAULT_POLL_SETTINGS.ceilingMs);
+        expect(server.requests.filter((request) => request === read).length).toBe(reads);
+      } finally {
+        stop();
+      }
+    });
+  });
+});
+
 describe('cancel(): a register entry whose accepted cancel fails as a network error', () => {
   describe.each(TIMINGS)('reads answer %s', (readTiming) => {
     it.each<[Ending, CancelOutcome]>([
