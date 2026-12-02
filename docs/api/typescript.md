@@ -474,13 +474,14 @@ per listed call, and while `busy.unreachable` holds a notice with Try now, which
 row with `show-calls`, and in the body when `show-calls` is off and that call is the only one
 listed. A cancel answered `'too_late'` shows a notice (`taskwire-busy__too-late`) with the
 operation's title and Dismiss; the dialog stays open after `visible` turns false while a cancel
-waits for its outcome or a notice is shown, and closing the dialog drops the notices. `TaskwireBusy`
+waits for its outcome, listed with the operation's title and *Cancelling*
+(`taskwire-busy__cancelling`), or a notice is shown, and closing the dialog drops the notices. `TaskwireBusy`
 emits `error` with the error and the operation when a cancel rejects. Options and wiring: [Handling long-running
 requests](../guide/long-running-requests.md#the-frontend-with-fastapi-viewsets).
 
 All five take an optional `client` and `translate`. The three components render unstyled markup
 with `taskwire-footer*`, `taskwire-operations*` and `taskwire-busy*` classes, and `data-state` on
-each row. Captions are `Text`s with the keys `taskwire.cancel`, `taskwire.cancel_too_late`,
+each row. Captions are `Text`s with the keys `taskwire.cancel`, `taskwire.cancelling`, `taskwire.cancel_too_late`,
 `taskwire.collect`, `taskwire.dismiss`, `taskwire.busy`, `taskwire.unreachable` and
 `taskwire.try_now`, which `translate` receives.
 

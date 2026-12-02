@@ -60,8 +60,11 @@ function cancelsOf(client: Taskwire): CancelRequests {
  * it is shown, also once `busy.visible` is false, until the user dismisses it. A cancel that rejects
  * is emitted as `error` with the error and the operation.
  *
+ * Once `busy.visible` is false a cancel still waiting is listed with the operation's title and
+ * `taskwire.cancelling` until its outcome arrives.
+ *
  * Unstyled markup with `taskwire-busy*` classes; renders nothing while `busy.visible` and
- * `busy.unreachable` are both false and no notice is shown.
+ * `busy.unreachable` are both false, no cancel waits and no notice is shown.
  */
 export const TaskwireBusy = defineComponent({
   name: 'TaskwireBusy',
@@ -99,6 +102,22 @@ export const TaskwireBusy = defineComponent({
       });
     };
 
+    /** The cancels still waiting once `busy.visible` is false: a title and the pending caption each. */
+    const pendingCancels = (): VNode | null => {
+      const pending = cancels.pending;
+      if (pending.length === 0) return null;
+      return h(
+        'ul',
+        { class: 'taskwire-busy__cancelling' },
+        pending.map((cancel) =>
+          h('li', { key: cancel.token, class: 'taskwire-busy__cancelling-item' }, [
+            h('span', { class: 'taskwire-busy__cancelling-title' }, translate(cancel.title, '')),
+            h('span', { class: 'taskwire-busy__cancelling-text' }, translate(CANCEL_CAPTIONS.cancelling)),
+          ]),
+        ),
+      );
+    };
+
     const callRow = (call: BusyCall): VNode | null => {
       const operation = call.operation;
       const progress = operation?.progress ?? null;
@@ -116,13 +135,14 @@ export const TaskwireBusy = defineComponent({
       // Read so that a change of the cancels re-renders.
       void cancelsChanged.value;
       const notices = cancels.notices;
-      if (!state.visible && !state.unreachable && notices.length === 0) return null;
+      if (!state.visible && !state.unreachable && notices.length === 0 && !cancels.anyPending) return null;
       const onlyCall = !props.showCalls && state.calls.length === 1 ? state.calls[0] : null;
       return h('div', { class: 'taskwire-busy', 'data-unreachable': state.unreachable ? 'true' : 'false' }, [
         state.visible ? h('div', { class: 'taskwire-busy__label' }, translate(state.label, '')) : null,
         state.visible ? ownBar('taskwire-busy__bar', state.percent) : null,
         props.showCalls ? h('ul', { class: 'taskwire-busy__calls' }, state.calls.map(callRow)) : null,
         onlyCall === null ? null : cancelButton('taskwire-busy__cancel', onlyCall.operation),
+        state.visible ? null : pendingCancels(),
         notices.length === 0
           ? null
           : h(

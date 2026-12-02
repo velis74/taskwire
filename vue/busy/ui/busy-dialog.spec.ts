@@ -433,6 +433,22 @@ describe('TaskwireBusy: cancelling a listed call', () => {
     return (outcome) => answer(outcome);
   }
 
+  it('shows a cancel that waits once the calls have ended', async () => {
+    const operation = operationWith('waiting');
+    pendingCancel(operation);
+    const client = liveClient(operation);
+    const wrapper = mount(TaskwireBusy, { props: { client, showCalls: false } });
+
+    await cancelButtons(wrapper)[0].trigger('click');
+    client.set();
+    await nextTick();
+
+    const cancelling = wrapper.find('.taskwire-busy__cancelling');
+    expect(cancelling.exists()).toBe(true);
+    expect(cancelling.text()).toContain('Import');
+    expect(cancelling.text()).toContain('Cancelling');
+  });
+
   it('drops the notice of a cancel answered after the user closed the dialog', async () => {
     const first = operationWith('first-op');
     const answer = pendingCancel(first);

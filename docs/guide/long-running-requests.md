@@ -133,7 +133,8 @@ The body offers **Cancel** (`taskwire.cancel`) for a request whose operation sat
 in its row with `showCalls`, and in the body when `showCalls` is off and that request is the only one
 listed. A cancel answered `'too_late'` shows a notice (`taskwire.cancel_too_late`) with **Dismiss**,
 and the dialog stays open after the requests have ended until the user dismisses it or closes the
-dialog.
+dialog. A cancel still waiting for its outcome when the requests end is listed with the operation's
+title and *Cancelling* (`taskwire.cancelling`) until the outcome arrives.
 
 ### A look of your own
 

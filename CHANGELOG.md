@@ -21,7 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `cancelled`, `'too_late'` for `done`, `failed`, a parked result or a handle that closed first.
 - `TaskwireOperations` and the busy dialog body `TaskwireBusy` offer Cancel by `canCancel`; `TaskwireBusy` in each
   call's row with `showCalls`, and in the body for a single listed call. A cancel answered `'too_late'` shows a
-  notice (`taskwire.cancel_too_late`) until the user dismisses it; the busy dialog stays open for it.
+  notice (`taskwire.cancel_too_late`) until the user dismisses it; the busy dialog stays open for it, and for a
+  cancel still waiting once the calls have ended, which it lists as *Cancelling* (`taskwire.cancelling`).
 
 ### Fixed
 

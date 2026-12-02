@@ -10,6 +10,7 @@ import { actionButton } from './widgets';
 /** The captions of a cancel; `text` is what `defaultTranslate` shows. */
 export const CANCEL_CAPTIONS = {
   cancel: { key: 'taskwire.cancel', text: 'Cancel' },
+  cancelling: { key: 'taskwire.cancelling', text: 'Cancelling' },
   tooLate: {
     key: 'taskwire.cancel_too_late',
     text: 'The operation finished before the cancel reached the server.',
@@ -24,13 +25,20 @@ export interface TooLateNotice {
   readonly title: Text | null;
 }
 
+/** A cancel that waits for its `CancelOutcome`. */
+export interface PendingCancel {
+  readonly token: string;
+  /** The operation's title when the cancel was asked for. */
+  readonly title: Text | null;
+}
+
 /**
  * The cancels one component has asked for: the tokens still waiting for a `CancelOutcome`, and the
  * notices of the cancels answered `too_late`. One notice per token; a repeated `too_late` for the
  * same token keeps the first.
  */
 export class CancelRequests {
-  readonly #pending = new Set<string>();
+  readonly #pending = new Map<string, PendingCancel>();
 
   /** Pending tokens whose `too_late` adds no notice: `dismissAll()` ran while they waited. */
   readonly #silenced = new Set<string>();
@@ -49,6 +57,11 @@ export class CancelRequests {
     return this.#pending.size > 0;
   }
 
+  /** The cancels waiting for their outcome, oldest first. */
+  get pending(): readonly PendingCancel[] {
+    return [...this.#pending.values()];
+  }
+
   /** The undismissed `too_late` notices, oldest first. */
   get notices(): readonly TooLateNotice[] {
     return this.#notices;
@@ -60,7 +73,7 @@ export class CancelRequests {
    */
   async request(operation: Operation<unknown>): Promise<CancelOutcome> {
     const token = operation.token;
-    this.#pending.add(token);
+    this.#pending.set(token, { token, title: operation.title });
     this.#notify();
     try {
       const outcome = await operation.cancel();
@@ -86,7 +99,7 @@ export class CancelRequests {
 
   /** Remove every notice, and the notices the pending cancels would add. */
   dismissAll(): void {
-    this.#pending.forEach((token) => this.#silenced.add(token));
+    this.#pending.forEach((_cancel, token) => this.#silenced.add(token));
     if (this.#notices.length === 0) return;
     this.#notices = [];
     this.#notify();

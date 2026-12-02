@@ -2093,8 +2093,9 @@ function use_register(options?: TaskwireOptions):
   the body waiting for its outcome: in the call's row with `showCalls`, and in the body when
   `showCalls` is false and `busy.calls` holds that one call alone. A cancel answered `'too_late'`
   MUST show the notice of TW-PKG-005 until the user dismisses it, and the dialog MUST stay open,
-  after `visible` turns false, while a cancel of its body waits for its outcome or a notice is shown.
-  It MUST open the
+  after `visible` turns false, while a cancel of its body waits for its outcome or a notice is shown;
+  while it stays open for a waiting cancel the body MUST show that cancel with the operation's title
+  and `taskwire.cancelling`. It MUST open the
   dialog only while the kit's `modal.openCount` is 0, and while `visible` holds and no busy dialog is
   open MUST open it as soon as `openCount` drops to 0; a dialog opened above the busy dialog MUST NOT
   close it. A dialog the user closes MUST stay closed until `visible` has been false once. Tests:
