@@ -1234,18 +1234,22 @@ describe('nesting', () => {
   });
 
   it('freezes the position of a positioned child that goes indeterminate (TW-NEST-011)', async () => {
+    // The parent is one branch of a split, so a sibling's later progress shows the branch's value
+    // above the root's high-water mark (TW-NEST-010).
     const store = new RecordingStore();
     const token = new_token();
     await operation(nested(store, token), async (reporter) => {
-      const step = reporter.subtask(20, 60);
+      const [branch, sibling] = reporter.split(1, 1);
+      const step = branch.subtask(20, 60);
       await step.set({ percent: 50 });
-      expect(await percentOf(store, token)).toBeCloseTo(40, 6);
+      expect(await percentOf(store, token)).toBeCloseTo(20, 6);
 
       await step.set({ percent: null });
-      expect(await percentOf(store, token)).toBeCloseTo(40, 6);
+      await sibling.set({ percent: 100 });
+      expect(await percentOf(store, token)).toBeCloseTo(70, 6);
 
       await step.done();
-      expect(await percentOf(store, token)).toBeCloseTo(60, 6);
+      expect(await percentOf(store, token)).toBeCloseTo(80, 6);
     });
   });
 

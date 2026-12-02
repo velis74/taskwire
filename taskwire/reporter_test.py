@@ -1154,19 +1154,25 @@ async def test_concurrent_split_siblings_reach_100_only_when_all_finish():
 
 @pytest.mark.usefixtures("_unthrottled")
 async def test_positioned_child_reporting_none_freezes_its_position():
-    """TW-NEST-011: a positioned child reporting `None` keeps the root where it put it."""
+    """TW-NEST-011: a positioned child reporting `None` keeps its parent where it put it.
+
+    The parent is one branch of a split, so a sibling's later progress shows the branch's value
+    above the root's high-water mark (TW-NEST-010).
+    """
     store = MemoryStore()
     token = new_token()
     async with operation(token, session="ns", result_kind="k", store=store) as reporter:
-        step = reporter.subtask(20, 60)
+        branch, sibling = reporter.split(1, 1)
+        step = branch.subtask(20, 60)
         await step.set(percent=50)
-        assert await _percent(store, "ns", token) == pytest.approx(40.0)
+        assert await _percent(store, "ns", token) == pytest.approx(20.0)  # branch at 40
 
         await step.set(percent=None)
-        assert await _percent(store, "ns", token) == pytest.approx(40.0), "frozen, not dropped to 20 or 0"
+        await sibling.set(percent=100)
+        assert await _percent(store, "ns", token) == pytest.approx(70.0), "branch frozen at 40, not 20 or 0"
 
         await step.done()
-        assert await _percent(store, "ns", token) == pytest.approx(60.0)
+        assert await _percent(store, "ns", token) == pytest.approx(80.0)
 
 
 @pytest.mark.usefixtures("_unthrottled")
