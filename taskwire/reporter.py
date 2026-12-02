@@ -172,14 +172,15 @@ class Reporter:
 
     @property
     def cancelled(self) -> bool:
-        """TW-CANCEL-004: the cancel flag as of the last commit. Reads no store; `was_aborted()`
-        does."""
-        return self._cancelled
+        """TW-CANCEL-004: the cancel flag as of the operation's last commit, whichever reporter of
+        the operation made it. Reads no store; `was_aborted()` does."""
+        return self._root()._cancelled
 
     async def was_aborted(self) -> bool:
         """Force a store read. Available regardless of `raise_on_cancel` (TW-CANCEL-004)."""
-        self._cancelled = bool(await self._store.is_cancelled(self._key))
-        return self._cancelled
+        root = self._root()
+        root._cancelled = bool(await self._store.is_cancelled(self._key))
+        return root._cancelled
 
     @property
     def _loop(self) -> asyncio.AbstractEventLoop | None:
@@ -261,14 +262,17 @@ class Reporter:
             candidates.append(self._own_percent)
         return max(candidates, default=None)
 
-    async def _propagate(self, *, force: bool = False) -> None:
+    async def _propagate(self, *, force: bool = False, origin: Reporter | None = None) -> None:
         """Push this reporter's local percent one level up, or commit it if this is the root.
 
         `force` propagates to the root, so a subtask's `flush()` commits unthrottled (TW-THR-004).
+        `origin` is the reporter whose call started the propagation; its policy decides whether the
+        commit raises (TW-CANCEL-003).
         """
+        origin = origin or self
         local = self._local_percent()
         if self._notify_parent is not None:
-            await self._notify_parent(local, force=force)
+            await self._notify_parent(local, force=force, origin=origin)
             return
 
         # The root, and only the root, writes to the document.
@@ -285,9 +289,9 @@ class Reporter:
             else:
                 self._progress.percent = local
         if force:
-            await self._commit()
+            await self._commit(origin=origin)
         else:
-            await self._tick()
+            await self._tick(origin)
 
     def subtask(self, start: float, end: float) -> Reporter:
         """A sequential step positioned at `[start, end]` of this reporter's range (TW-NEST-001).
@@ -304,13 +308,13 @@ class Reporter:
         start = float(start)
         width = float(end) - start
 
-        async def notify(local: float | None, *, force: bool = False) -> None:
+        async def notify(local: float | None, *, force: bool = False, origin: Reporter | None = None) -> None:
             if local is not None:
                 async with self._children_lock:
                     # TW-NEST-004: only this entry; never outside the range (TW-NEST-012).
                     self._positions[child_key] = start + width * max(0.0, min(100.0, local)) / 100.0
             # TW-NEST-011: a child reporting None keeps its entry at the last known value.
-            await self._propagate(force=force)
+            await self._propagate(force=force, origin=origin)
 
         return self._child(notify)
 
@@ -338,13 +342,13 @@ class Reporter:
         return tuple(children)
 
     def _group_notify(self, group: dict[int, float], index: int, share: float) -> Callable[..., Any]:
-        async def notify(local: float | None, *, force: bool = False) -> None:
+        async def notify(local: float | None, *, force: bool = False, origin: Reporter | None = None) -> None:
             if local is not None:
                 async with self._children_lock:
                     # TW-NEST-004: only this entry; never above the share (TW-NEST-012).
                     group[index] = share * max(0.0, min(100.0, local)) / 100.0
             # TW-NEST-011: a child reporting None keeps its contribution at the last known value.
-            await self._propagate(force=force)
+            await self._propagate(force=force, origin=origin)
 
         return notify
 
@@ -356,7 +360,6 @@ class Reporter:
             store=self._store,
             progress=self._progress,
             clock=self._clock,
-            raise_on_cancel=self._raise_on_cancel,
             parent=self,
             notify_parent=notify,
         )
@@ -381,7 +384,7 @@ class Reporter:
             root = root._parent
         return root
 
-    async def _tick(self) -> None:
+    async def _tick(self, origin: Reporter | None = None) -> None:
         """The inline throttle (TW-THR-002) and the once-per-interval yield (TW-THR-003)."""
         now = self._clock()
         interval = settings.progress_interval
@@ -392,11 +395,13 @@ class Reporter:
             await asyncio.sleep(0)
 
         if self._last_commit is None or (now - self._last_commit) >= interval:
-            await self._commit()
+            await self._commit(origin=origin)
 
-    async def _commit(self, *, state: ProgressState | None = None, ttl: float | None = None) -> int:
+    async def _commit(
+        self, *, state: ProgressState | None = None, ttl: float | None = None, origin: Reporter | None = None
+    ) -> int:
         """Write, then publish (TW-CORE-001, TW-INV-001), so no read contradicts a push already sent
-        (TW-CORE-005)."""
+        (TW-CORE-005). `origin`'s policy decides whether a seen cancel raises; default this reporter."""
         if state is not None:
             self._progress.state = state
         self._progress.updated_at = now_iso()
@@ -405,8 +410,9 @@ class Reporter:
         written = await self._store.commit(self._key, self._progress, settings.active_ttl if ttl is None else ttl)
         self._rev = written.rev
         self._last_commit = self._clock()
-        self._cancelled = written.cancelled
-        self._raise_if_cancelled(state)
+        root = self._root()
+        root._cancelled = written.cancelled
+        root._raise_if_cancelled(state, origin or self)
 
         await publish(
             self._store,
@@ -433,7 +439,7 @@ class Reporter:
         (TW-NEST-008).
         """
         if self._notify_parent is not None:
-            await self._notify_parent(100.0, force=True)
+            await self._notify_parent(100.0, force=True, origin=self)
             return
         await self._commit(state=ProgressState.DONE)
 
@@ -545,7 +551,7 @@ class Reporter:
 
         # TW-DLG-012: a withdrawn dialog raises OperationCancelled whatever `raise_on_cancel` says.
         if reply.button == CANCELLED_BUTTON:
-            self._cancelled = True
+            self._root()._cancelled = True
             raise OperationCancelled(f"taskwire: operation {self._token} was cancelled while asking {dialog_id}")
 
         snapshot = await self._store.snapshot(self._key)
@@ -571,17 +577,25 @@ class Reporter:
         await self.flush()
         return DialogAnswer(button=reply.button, values=reply.values)
 
-    def _raise_if_cancelled(self, writing_state: ProgressState | None) -> None:
+    def _resolved_raise_on_cancel(self) -> bool:
+        """TW-CANCEL-003: this reporter's own policy, else the nearest ancestor's, else
+        `settings.raise_on_cancel`."""
+        reporter: Reporter | None = self
+        while reporter is not None:
+            if reporter._raise_on_cancel is not None:
+                return reporter._raise_on_cancel
+            reporter = reporter._parent
+        return settings.raise_on_cancel
+
+    def _raise_if_cancelled(self, writing_state: ProgressState | None, origin: Reporter) -> None:
         """TW-CANCEL-002: once a cancel is seen, the next progress call raises `OperationCancelled`
-        unless `raise_on_cancel` is False. Not while writing a terminal state."""
+        unless `origin`, the reporter whose call made the write, resolves `raise_on_cancel` to False.
+        Not while writing a terminal state."""
         if not self._cancelled:
             return
         if writing_state is not None:
             return
-        resolved = self._raise_on_cancel
-        if resolved is None:
-            resolved = settings.raise_on_cancel
-        if resolved:
+        if origin._resolved_raise_on_cancel():
             raise OperationCancelled(f"taskwire: operation {self._token} was cancelled")
 
     async def flush(self) -> None:
@@ -619,10 +633,10 @@ class InertReporter(Reporter):
         """Raise `ValueError`: an inert reporter has no store to arbitrate a reply."""
         raise ValueError(f"taskwire: ask({dialog_id!r}) needs an operation, and this reporter has none")
 
-    async def _tick(self) -> None:
+    async def _tick(self, origin: Reporter | None = None) -> None:  # noqa: ARG002
         return None
 
-    async def _propagate(self, *, force: bool = False) -> None:  # noqa: ARG002
+    async def _propagate(self, *, force: bool = False, origin: Reporter | None = None) -> None:  # noqa: ARG002
         return None
 
     def subtask(self, start: float, end: float) -> Reporter:  # noqa: ARG002
@@ -639,7 +653,7 @@ class InertReporter(Reporter):
     def __exit__(self, *exc: Any) -> None:
         return None
 
-    async def _commit(self, *, state: ProgressState | None = None) -> int:  # noqa: ARG002
+    async def _commit(self, **_kwargs: Any) -> int:
         return 0
 
     async def flush(self) -> None:

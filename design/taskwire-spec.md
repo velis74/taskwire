@@ -948,8 +948,12 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   if raising is opt-in.
 - **TW-CANCEL-003** `raise_on_cancel` MUST be resolvable at three levels, most specific winning:
   the per-call keyword to `set()`, then `@action_configuration` (integration layer only), then
-  `settings.raise_on_cancel` (default `True`). Test:
-  `cancel_test.py::test_raise_on_cancel_precedence`.
+  `settings.raise_on_cancel` (default `True`). A `subtask()` or `split()` child without a value of
+  its own MUST resolve its nearest ancestor's value at each call before the settings. Whether a call
+  raises MUST be decided by the policy of the reporter whose call makes the write, not by the root's
+  that writes it, and `cancelled` MUST be the operation's flag on every reporter of the tree. Tests:
+  `cancel_test.py::test_raise_on_cancel_precedence`, `cancel_test.py::test_child_per_call_false_does_not_raise`,
+  `cancel_test.py::test_child_without_a_policy_takes_the_nearest_ancestors`.
 - **TW-CANCEL-004** `reporter.cancelled` MUST be the last known value, refreshed by every commit and
   free to poll. `await reporter.was_aborted()` MUST force a store read and MUST be available
   regardless of `raise_on_cancel`.
