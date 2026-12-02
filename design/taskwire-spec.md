@@ -288,7 +288,9 @@ adapters to things outside the process, never a capability the core lacks.
   group in part of a range is a split of a subtask: `r.subtask(50, 90).split(1, 1, 1, 1)`.
 - **TW-NEST-004** Every reporter MUST keep one entry per child it handed out: a `subtask()` child's
   position (TW-NEST-002), a `split()` child's contribution to its group (TW-NEST-003). Each commit MUST
-  rewrite exactly that one entry.
+  rewrite exactly that one entry. A `subtask()` child's entry MUST start with its first numeric commit:
+  a child that has not reported a percent does not move its parent, so
+  `load, write = r.subtask(0, 30), r.subtask(30, 100)` with `load` at 50 puts `r` at 15.
 - **TW-NEST-005** A reporter's own local percent MUST be the largest of: its last `set(percent=...)`
   value, the position of each `subtask()` child, and the sum of each `split()` group. `set(percent=50)`
   followed by `subtask(50, 90)` at 100 gives 90; `subtask(0, 50)` done followed by `subtask(50, 100)` at

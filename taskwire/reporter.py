@@ -136,7 +136,7 @@ class Reporter:
         self._parent = parent
         self._notify_parent = notify_parent
         # TW-NEST-004 / TW-INV-010: one entry per child; each commit rewrites one entry.
-        # `subtask()` children: the position each one places this reporter at.
+        # `subtask()` children: the position each one places this reporter at, from its first report.
         self._positions: dict[int, float] = {}
         # `split()` groups: per group, the contribution of each child; a group's value is their sum.
         self._groups: dict[int, dict[int, float]] = {}
@@ -242,17 +242,15 @@ class Reporter:
 
     @property
     def _has_children(self) -> bool:
-        return bool(self._positions or self._groups)
+        return self._child_seq > 0
 
     def _local_percent(self) -> float | None:
-        """TW-NEST-005: the largest of the own `set(percent=...)` value, each `subtask()` child's
-        position and each `split()` group's sum; the own value alone when childless."""
-        if not self._has_children:
-            return self._own_percent
+        """TW-NEST-005: the largest of the own `set(percent=...)` value, each reported `subtask()`
+        child's position and each `split()` group's sum; None when there is none of these."""
         candidates = [*self._positions.values(), *(sum(group.values()) for group in self._groups.values())]
         if self._own_percent is not None:
             candidates.append(self._own_percent)
-        return max(candidates)
+        return max(candidates, default=None)
 
     async def _propagate(self, *, force: bool = False) -> None:
         """Push this reporter's local percent one level up, or commit it if this is the root.
@@ -287,7 +285,8 @@ class Reporter:
 
         The child has the same API and cannot learn its range: it reports a local 0-100 and places
         this reporter at `start + (end - start) * local / 100`, at `end` once it is `done()`
-        (TW-NEST-008). Ranges compose (TW-NEST-002): `r.subtask(10, 25).subtask(50, 100)` places `r`
+        (TW-NEST-008). Until its first numeric report the child does not move this reporter
+        (TW-NEST-004). Ranges compose (TW-NEST-002): `r.subtask(10, 25).subtask(50, 100)` places `r`
         at 17.5 at a local 0 and at 25 at a local 100. Concurrent children combine by max; parallel
         work goes through `split()`.
         """
@@ -295,7 +294,6 @@ class Reporter:
         child_key = self._child_seq
         start = float(start)
         width = float(end) - start
-        self._positions[child_key] = start
 
         async def notify(local: float | None, *, force: bool = False) -> None:
             if local is not None:

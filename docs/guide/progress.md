@@ -62,7 +62,9 @@ await step.set(percent=100)        # the bar is at 90
 
 A reporter's own percent is the largest of its last `set(percent=...)`, the position of each subtask and
 the sum of each `split()` group. Once `subtask(0, 50)` is done, `subtask(50, 100)` at 40 puts the
-reporter at 70.
+reporter at 70. A subtask counts from its first reported percent: steps created up front, such as
+`load, write = reporter.subtask(0, 30), reporter.subtask(30, 100)`, leave the bar where `load` puts it
+until `write` reports.
 
 Mapping composes recursively. `r.subtask(10, 25).subtask(50, 100)` at 100 puts `r` at 25, and at 0 at
 17.5, because each level maps only its own child.

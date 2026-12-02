@@ -259,8 +259,8 @@ export class Reporter {
   private readonly notifyParent: ((local: number | null, force: boolean) => Promise<void>) | null;
 
   /**
-   * TW-NEST-004 / TW-INV-010: the position of each `subtask()` child in this reporter's range,
-   * `start + width * local / 100`; each child commit rewrites its own entry.
+   * TW-NEST-004 / TW-INV-010: the position of each reported `subtask()` child in this reporter's
+   * range, `start + width * local / 100`; each child commit rewrites its own entry.
    */
   private readonly positions = new Map<number, number>();
 
@@ -499,13 +499,12 @@ export class Reporter {
    * A sequential step owning `[start, end]` of this reporter's range (TW-NEST-001). The child reports
    * a local 0-100 and never learns its range; a local `L` places this reporter at
    * `start + (end - start) * L / 100`, and the child's `done()` at `end` (TW-NEST-002, TW-NEST-008).
-   * A child that has not reported yet sits at `start`. Concurrent work goes through `split()`:
-   * concurrent `subtask()` children combine by max (TW-NEST-005).
+   * Until its first numeric report the child does not move this reporter (TW-NEST-004). Concurrent
+   * work goes through `split()`: concurrent `subtask()` children combine by max (TW-NEST-005).
    */
   subtask(start: number, end: number): Reporter {
     const childKey = ++this.childSeq;
     const width = end - start;
-    this.positions.set(childKey, start);
 
     return this.child(async (local, force) => {
       // TW-NEST-011: an indeterminate child keeps its last position.
@@ -561,14 +560,14 @@ export class Reporter {
 
   /** Whether this reporter has handed out any range (TW-NEST-010). */
   private get hasChildren(): boolean {
-    return this.positions.size > 0 || this.groups.length > 0;
+    return this.childSeq > 0 || this.groups.length > 0;
   }
 
   /**
    * This reporter's own progress as a 0-100, or null.
    *
    * TW-NEST-005: the largest of its last `set(percent=...)` value, the position of each `subtask()`
-   * child and the sum of each `split()` group; null when it has neither a value nor children.
+   * child that has reported and the sum of each `split()` group; null when there is none of these.
    */
   private localPercent(): number | null {
     let local = this.ownPercent;

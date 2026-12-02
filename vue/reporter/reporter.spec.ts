@@ -1139,6 +1139,26 @@ describe('nesting', () => {
     });
   });
 
+  it('moves its parent only once a subtask reports (TW-NEST-004)', async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+    await operation(nested(store, token), async (reporter) => {
+      const pending = reporter.subtask(60, 100);
+      await reporter.set({ label: { text: 'starting' } });
+      expect(await percentOf(store, token)).toBeNull();
+
+      const [load, write] = [reporter.subtask(0, 30), reporter.subtask(30, 100)];
+      await load.set({ percent: 50 });
+      expect(await percentOf(store, token)).toBeCloseTo(15, 6);
+      await load.done();
+      expect(await percentOf(store, token)).toBeCloseTo(30, 6);
+      await write.set({ percent: 50 });
+      expect(await percentOf(store, token)).toBeCloseTo(65, 6);
+      await pending.done();
+      expect(await percentOf(store, token)).toBeCloseTo(100, 6);
+    });
+  });
+
   it('composes nested subtask positions (TW-NEST-002)', async () => {
     // `r.subtask(10, 25).subtask(50, 100)` at 0 puts `r` at 17.5, at 100 at 25.
     const store = new RecordingStore();

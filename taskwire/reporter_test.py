@@ -1059,6 +1059,27 @@ async def test_sequential_subtasks_continue_from_the_previous_end():
 
 
 @pytest.mark.usefixtures("_unthrottled")
+async def test_subtask_moves_its_parent_only_once_it_reports():
+    """TW-NEST-004: steps created up front leave the root where the reporting step puts it."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        pending = reporter.subtask(60, 100)
+        await reporter.set(label=Text(text="starting"))
+        assert await _percent(store, "ns", token) is None, "a silent step does not move the bar"
+
+        load, write = reporter.subtask(0, 30), reporter.subtask(30, 100)
+        await load.set(percent=50)
+        assert await _percent(store, "ns", token) == pytest.approx(15.0)
+        await load.done()
+        assert await _percent(store, "ns", token) == pytest.approx(30.0)
+        await write.set(percent=50)
+        assert await _percent(store, "ns", token) == pytest.approx(65.0)
+        await pending.done()
+        assert await _percent(store, "ns", token) == pytest.approx(100.0)
+
+
+@pytest.mark.usefixtures("_unthrottled")
 async def test_nested_subtask_positions_compose():
     """TW-NEST-002: `r.subtask(10, 25).subtask(50, 100)` at 0 puts `r` at 17.5, at 100 at 25."""
     store = MemoryStore()
