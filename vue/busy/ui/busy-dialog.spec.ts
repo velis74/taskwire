@@ -449,6 +449,33 @@ describe('TaskwireBusy: cancelling a listed call', () => {
     expect(cancelling.text()).toContain('Cancelling');
   });
 
+  it('keeps the focus on a cancel that waits and moves it to Dismiss on a too-late notice', async () => {
+    const operation = operationWith('focused');
+    const answer = pendingCancel(operation);
+    const client = liveClient(operation);
+    const wrapper = mount(TaskwireBusy, { props: { client, showCalls: false }, attachTo: document.body });
+    try {
+      const cancel = cancelButtons(wrapper)[0];
+      (cancel.element as HTMLElement).focus();
+      await cancel.trigger('click');
+      await nextTick();
+      expect(cancel.element.isConnected).toBe(true);
+      expect(cancel.text()).toBe('Cancelling');
+      expect(cancel.attributes('aria-disabled')).toBe('true');
+      expect(document.activeElement).toBe(cancel.element);
+
+      answer('too_late');
+      await vi.advanceTimersByTimeAsync(0);
+      await nextTick();
+      const shown = wrapper.find('.taskwire-busy__too-late');
+      expect(shown.attributes('role')).toBe('alert');
+      // The pressed button is Cancel again and keeps the focus; Dismiss does not take it.
+      expect(document.activeElement).toBe(cancel.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('drops the notice of a cancel answered after the user closed the dialog', async () => {
     const first = operationWith('first-op');
     const answer = pendingCancel(first);

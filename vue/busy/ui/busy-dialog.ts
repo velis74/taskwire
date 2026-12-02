@@ -14,8 +14,8 @@ import {
 
 import type { Taskwire } from '../../client/taskwire';
 import { use_taskwire } from '../../client/use-taskwire';
-import { canCancel, type Operation } from '../../operation/base/operation';
-import { CANCEL_CAPTIONS, CancelRequests, tooLateNotice } from '../../ui/cancel-requests';
+import type { Operation } from '../../operation/base/operation';
+import { cancelButton as cancelOf, CancelRequests, pendingCancelButton, tooLateNotice } from '../../ui/cancel-requests';
 import { defaultTranslate, type Translate } from '../../ui/translate';
 import { actionButton, ownBar } from '../../ui/widgets';
 import type { Text } from '../../wire/wire';
@@ -54,14 +54,16 @@ function cancelsOf(client: Taskwire): CancelRequests {
  * `tw.retryNow()`.
  *
  * **Cancel** (`taskwire.cancel`) is shown for a listed call whose operation satisfies
- * `canCancel(operation)` and has no cancel of this body waiting for its outcome: in the call's row
- * with `showCalls`, else in the body when `busy.calls` holds exactly that one call. A cancel answered
- * `too_late` adds a notice (`taskwire.cancel_too_late`) with the operation's title and **Dismiss**;
- * it is shown, also once `busy.visible` is false, until the user dismisses it. A cancel that rejects
- * is emitted as `error` with the error and the operation.
+ * `canCancel(operation)`: in the call's row with `showCalls`, else in the body when `busy.calls`
+ * holds exactly that one call. While a cancel of this body waits for its outcome the same button
+ * reads `taskwire.cancelling`, carries `aria-disabled` and keeps the focus. A cancel answered
+ * `too_late` adds a notice (`taskwire.cancel_too_late`, `role="alert"`) with the operation's title
+ * and **Dismiss**, which takes the focus when the focused control has left the DOM; it is shown, also
+ * once `busy.visible` is false, until the user dismisses it. A cancel that rejects is emitted as
+ * `error` with the error and the operation.
  *
- * Once `busy.visible` is false a cancel still waiting is listed with the operation's title and
- * `taskwire.cancelling` until its outcome arrives.
+ * Once `busy.visible` is false a cancel still waiting is listed with the operation's title and its
+ * waiting button until its outcome arrives.
  *
  * Unstyled markup with `taskwire-busy*` classes; renders nothing while `busy.visible` and
  * `busy.unreachable` are both false, no cancel waits and no notice is shown.
@@ -96,13 +98,11 @@ export const TaskwireBusy = defineComponent({
     );
 
     const cancelButton = (className: string, operation: Operation<unknown> | null): VNode | null => {
-      if (operation === null || !canCancel(operation) || cancels.isPending(operation.token)) return null;
-      return actionButton(className, translate(CANCEL_CAPTIONS.cancel), () => {
-        cancels.request(operation).catch((error: unknown) => emit('error', error, operation));
-      });
+      if (operation === null) return null;
+      return cancelOf(className, operation, cancels, translate, (error) => emit('error', error, operation));
     };
 
-    /** The cancels still waiting once `busy.visible` is false: a title and the pending caption each. */
+    /** The cancels still waiting once `busy.visible` is false: a title and the pending button each. */
     const pendingCancels = (): VNode | null => {
       const pending = cancels.pending;
       if (pending.length === 0) return null;
@@ -112,7 +112,7 @@ export const TaskwireBusy = defineComponent({
         pending.map((cancel) =>
           h('li', { key: cancel.token, class: 'taskwire-busy__cancelling-item' }, [
             h('span', { class: 'taskwire-busy__cancelling-title' }, translate(cancel.title, '')),
-            h('span', { class: 'taskwire-busy__cancelling-text' }, translate(CANCEL_CAPTIONS.cancelling)),
+            pendingCancelButton('taskwire-busy__cancel', translate),
           ]),
         ),
       );

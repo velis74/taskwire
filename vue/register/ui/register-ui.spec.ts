@@ -225,6 +225,44 @@ describe('TaskwireOperations: cancelling a row', () => {
     expect(client.selected).toBeNull();
   });
 
+  it('keeps the focus on the pressed Cancel and moves it to Dismiss once the row has gone', async () => {
+    const operation = operationWith('focus', hostWith(), { percent: 40 });
+    let answer: (outcome: 'cancelled' | 'too_late') => void = () => undefined;
+    vi.spyOn(operation, 'cancel').mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const client = new FakeClient();
+    client.register = [operation];
+    const wrapper = mount(TaskwireOperations, { props: { client: client.asClient() }, attachTo: document.body });
+    try {
+      const cancel = cancelOf(wrapper.find('.taskwire-operations__row'))[0];
+      (cancel.element as HTMLElement).focus();
+      await cancel.trigger('click');
+      await settle();
+
+      // The same button stays, marked as waiting, and keeps the focus.
+      expect(cancel.element.isConnected).toBe(true);
+      expect(cancel.text()).toBe('Cancelling');
+      expect(cancel.attributes('aria-disabled')).toBe('true');
+      expect(document.activeElement).toBe(cancel.element);
+
+      // The row leaves the register before the outcome arrives.
+      client.register = [];
+      client.registerListeners.forEach((listener) => listener([]));
+      await settle();
+      answer('too_late');
+      await settle();
+
+      const shown = wrapper.find('.taskwire-operations__too-late');
+      expect(shown.attributes('role')).toBe('alert');
+      expect(document.activeElement).toBe(shown.find('.taskwire-operations__too-late-dismiss').element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('shows no notice when the cancel took effect', async () => {
     const operation = operationWith('stopped', hostWith(), { percent: 40 });
     vi.spyOn(operation, 'cancel').mockResolvedValue('cancelled');

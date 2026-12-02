@@ -2,15 +2,14 @@ import { defineComponent, h, onScopeDispose, type PropType, shallowRef, toRaw, t
 
 import type { Taskwire } from '../../client/taskwire';
 import { use_taskwire } from '../../client/use-taskwire';
-import { canCancel, type Operation } from '../../operation/base/operation';
-import { CANCEL_CAPTIONS, CancelRequests, tooLateNotice } from '../../ui/cancel-requests';
+import type { Operation } from '../../operation/base/operation';
+import { cancelButton, CancelRequests, tooLateNotice } from '../../ui/cancel-requests';
 import { defaultTranslate, type Translate } from '../../ui/translate';
 import { actionButton, ownBar } from '../../ui/widgets';
 import type { Result, Text } from '../../wire/wire';
 
 /** The button captions of `TaskwireOperations`; `text` is what `defaultTranslate` shows. */
 const CAPTIONS = {
-  cancel: CANCEL_CAPTIONS.cancel,
   collect: { key: 'taskwire.collect', text: 'Collect' },
   dismiss: { key: 'taskwire.dismiss', text: 'Dismiss' },
 } satisfies Record<string, Text>;
@@ -26,15 +25,16 @@ const CAPTIONS = {
  * `data-state` with the derived state (TW-PROG-010). Clicking a row selects it (`tw.select`), which
  * is the operation `TaskwireFooter` draws; the selected row carries `aria-current="true"`. Per row:
  *
- * - **Cancel** while `canCancel(operation)` holds and no cancel of this component waits for its
- *   outcome (TW-CANCEL-003);
+ * - **Cancel** while `canCancel(operation)` holds (TW-CANCEL-003); while a cancel of this component
+ *   waits for its outcome the same button reads `taskwire.cancelling`, carries `aria-disabled` and
+ *   keeps the focus;
  * - **Collect** and **Dismiss** while it holds a result (TW-REST-008). `collected` is emitted with
  *   the released `Result` and the operation (TW-TS-013).
  *
  * A cancel answered `too_late` adds a notice row before the operation rows (class
- * `taskwire-operations__too-late`, key `taskwire.cancel_too_late`) with the operation's title and a
- * **Dismiss** button; it stays until the user dismisses it, also after the operation has left the
- * register.
+ * `taskwire-operations__too-late`, key `taskwire.cancel_too_late`, `role="alert"`) with the
+ * operation's title and a **Dismiss** button, which takes the focus when the focused control has left
+ * the DOM; it stays until the user dismisses it, also after the operation has left the register.
  *
  * A write that rejects is emitted as `error` with the error and the operation; the handle already
  * resolves the 404, 409 and 410 of a race with another tab quietly. Nothing is rendered while the
@@ -79,13 +79,10 @@ export const TaskwireOperations = defineComponent({
     const row = (operation: Operation<unknown>): VNode => {
       const progress = operation.progress;
       const actions: VNode[] = [];
-      if (canCancel(operation) && !cancels.isPending(operation.token)) {
-        actions.push(
-          actionButton('taskwire-operations__cancel', translate(CAPTIONS.cancel), () =>
-            write(operation, () => cancels.request(operation)),
-          ),
-        );
-      }
+      const cancel = cancelButton('taskwire-operations__cancel', operation, cancels, translate, (error) =>
+        emit('error', error, operation),
+      );
+      if (cancel !== null) actions.push(cancel);
       if (operation.result !== null) {
         actions.push(
           actionButton('taskwire-operations__collect', translate(CAPTIONS.collect), () =>

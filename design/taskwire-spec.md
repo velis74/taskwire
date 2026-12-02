@@ -2078,10 +2078,13 @@ function use_register(options?: TaskwireOptions):
   aggregate, because the aggregate has no percentage to draw.
 - **TW-PKG-005** `taskwire/vuetify` MUST ship `TaskwireOperations`, which lists `tw.register` with
   each entry's own percentage, selects an entry (`tw.select`), and offers cancel on an entry for
-  which `canCancel` holds (TW-CANCEL-013) and no cancel of the component waits for its outcome, and
-  collect and dismiss on one that holds a result. A cancel answered `'too_late'` (TW-CANCEL-014)
-  MUST show a notice (`taskwire.cancel_too_late`) with the operation's title until the user
-  dismisses it, also after the entry has left the register. It MUST NOT draw a percentage derived
+  which `canCancel` holds (TW-CANCEL-013), and collect and dismiss on one that holds a result. While
+  a cancel of the component waits for its outcome the cancel control MUST stay in place, focusable,
+  marked as waiting (`taskwire.cancelling`, `aria-disabled`), so a focused control keeps the focus.
+  A cancel answered `'too_late'` (TW-CANCEL-014) MUST show a notice (`taskwire.cancel_too_late`)
+  with the operation's title until the user dismisses it, also after the entry has left the
+  register; the notice MUST be announced when it appears (`role="alert"`), and its dismiss action
+  MUST take the focus when the focused control has left the page. It MUST NOT draw a percentage derived
   across operations (TW-REG-011).
 - **TW-PKG-006** `taskwire/vuetify` MUST ship `useBusyDialog(options?)`, which opens one modal
   through the modal kit's `custom()`, with the body passed as a component, when `tw.busy.visible`
@@ -2089,8 +2092,8 @@ function use_register(options?: TaskwireOptions):
   (TW-TS-022). Its default body,
   `TaskwireBusy`, MUST draw `busy.percent` (indeterminate when `null`) and `busy.label`, and while
   `busy.unreachable` holds a notice with an action that calls `tw.retryNow()`. It MUST offer a
-  cancel for a listed call whose operation satisfies `canCancel` (TW-CANCEL-013) and has no cancel of
-  the body waiting for its outcome: in the call's row with `showCalls`, and in the body when
+  cancel for a listed call whose operation satisfies `canCancel` (TW-CANCEL-013), waiting and
+  focusable as in TW-PKG-005: in the call's row with `showCalls`, and in the body when
   `showCalls` is false and `busy.calls` holds that one call alone. A cancel answered `'too_late'`
   MUST show the notice of TW-PKG-005 until the user dismisses it, and the dialog MUST stay open,
   after `visible` turns false, while a cancel of its body waits for its outcome or a notice is shown;

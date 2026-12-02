@@ -452,9 +452,11 @@ nothing when the aggregate is null.
 `<TaskwireOperations />` lists `tw.register`, one row per operation, each with its title, its label
 and its own bar. Clicking a row selects it (`tw.select`); the selected row has
 `aria-current="true"`. A row offers Cancel while the operation has not ended and holds no result,
-and Collect and Dismiss while it holds one. Cancel is offered while `canCancel(operation)` holds and
-no cancel of the component waits for its outcome; a cancel answered `'too_late'` adds a notice row
-(`taskwire-operations__too-late`) with the operation's title and Dismiss, shown until the user
+and Collect and Dismiss while it holds one. Cancel is offered while `canCancel(operation)` holds;
+while the cancel waits for its outcome the same button reads *Cancelling* (`taskwire.cancelling`),
+carries `aria-disabled` and keeps the focus. A cancel answered `'too_late'` adds a notice row
+(`taskwire-operations__too-late`, `role="alert"`) with the operation's title and Dismiss, which
+takes the focus when the focused control has left the page, shown until the user
 dismisses it, also after the operation has left the register. It emits `collected` with the released
 `Result` and the operation, and `error` with the error and the operation when a write rejects. It
 renders nothing while the register is empty and no notice is shown.

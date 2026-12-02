@@ -1,11 +1,11 @@
 /** Cancel buttons and the "too late" notice the shipped components share. */
 import { h, type VNode } from 'vue';
 
-import type { CancelOutcome, Operation } from '../operation/base/operation';
+import { type CancelOutcome, canCancel, type Operation } from '../operation/base/operation';
 import type { Text } from '../wire/wire';
 
 import type { Translate } from './translate';
-import { actionButton } from './widgets';
+import { actionButton, takeLostFocus } from './widgets';
 
 /** The captions of a cancel; `text` is what `defaultTranslate` shows. */
 export const CANCEL_CAPTIONS = {
@@ -119,13 +119,55 @@ export class CancelRequests {
 }
 
 /**
+ * The button of a cancel that waits for its outcome: `taskwire.cancelling`, `aria-disabled` and
+ * `data-pending="true"`, a click does nothing. It stays focusable, so the focused **Cancel** it
+ * replaces keeps the focus; mounted in place of a control that left the DOM it takes the focus.
+ */
+export function pendingCancelButton(className: string, translate: Translate): VNode {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: className,
+      'aria-disabled': 'true',
+      'data-pending': 'true',
+      onClick: (event: Event) => event.stopPropagation(),
+      onVnodeMounted: takeLostFocus,
+    },
+    translate(CANCEL_CAPTIONS.cancelling),
+  );
+}
+
+/**
+ * **Cancel** for `operation` while `canCancel(operation)` holds, the pending button while a cancel
+ * of `cancels` waits, else `null`. A click calls `cancels.request(operation)`; a rejection goes to
+ * `failed`.
+ */
+export function cancelButton(
+  className: string,
+  operation: Operation<unknown>,
+  cancels: CancelRequests,
+  translate: Translate,
+  failed: (error: unknown) => void,
+): VNode | null {
+  if (cancels.isPending(operation.token)) return pendingCancelButton(className, translate);
+  if (!canCancel(operation)) return null;
+  return actionButton(className, translate(CANCEL_CAPTIONS.cancel), () => {
+    cancels.request(operation).catch(failed);
+  });
+}
+
+/**
  * The notice of one `too_late` cancel: the operation's title, the `taskwire.cancel_too_late` text
  * and a **Dismiss** button. Classes `<block>__too-late`, `-title`, `-text` and `-dismiss`.
+ * `role="alert"`, announced when it is inserted; **Dismiss** takes the focus when focus has fallen to
+ * the document.
  */
 export function tooLateNotice(block: string, notice: TooLateNotice, translate: Translate, dismiss: () => void): VNode {
-  return h('li', { key: `too-late:${notice.token}`, class: `${block}__too-late`, role: 'status' }, [
+  const dismissButton = actionButton(`${block}__too-late-dismiss`, translate(CANCEL_CAPTIONS.dismiss), dismiss);
+  return h('li', { key: `too-late:${notice.token}`, class: `${block}__too-late`, role: 'alert' }, [
     h('span', { class: `${block}__too-late-title` }, translate(notice.title, '')),
     h('span', { class: `${block}__too-late-text` }, translate(CANCEL_CAPTIONS.tooLate)),
-    actionButton(`${block}__too-late-dismiss`, translate(CANCEL_CAPTIONS.dismiss), dismiss),
+    h(dismissButton, { onVnodeMounted: takeLostFocus }),
   ]);
 }

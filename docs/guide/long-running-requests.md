@@ -131,7 +131,8 @@ carry the keys `taskwire.unreachable` and `taskwire.try_now`.
 The body offers **Cancel** (`taskwire.cancel`) for a request whose operation satisfies
 `canCancel(operation)` (see [Offering a cancel in a UI](./cancellation.md#offering-a-cancel-in-a-ui)):
 in its row with `showCalls`, and in the body when `showCalls` is off and that request is the only one
-listed. A cancel answered `'too_late'` shows a notice (`taskwire.cancel_too_late`) with **Dismiss**,
+listed. While the cancel waits for its outcome the button reads *Cancelling* and keeps the focus.
+A cancel answered `'too_late'` shows a notice (`taskwire.cancel_too_late`) with **Dismiss**,
 and the dialog stays open after the requests have ended until the user dismisses it or closes the
 dialog. A cancel still waiting for its outcome when the requests end is listed with the operation's
 title and *Cancelling* (`taskwire.cancelling`) until the outcome arrives.
