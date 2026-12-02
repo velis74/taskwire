@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, type Route, test } from '@playwright/test';
 
 /**
  * The demo page in its "Vuetify" dialog mode: `useTaskwireDialogs` presents the jobs' questions through the modal kit,
@@ -159,4 +159,66 @@ test('TaskwireFooter draws the selected operation and leaves with the Vuetify mo
 
   await page.getByRole('button', { name: 'Plain', exact: true }).click();
   await expect(footer).toBeHidden();
+});
+
+const TOO_LATE = 'The operation finished before the cancel reached the server.';
+
+/** The row of `TaskwireOperations` that holds `title`. */
+function operationsRow(page: Page, title: string): Locator {
+  return page.locator('.taskwire-operations .taskwire-operations__row').filter({ hasText: title });
+}
+
+/** The too-late notice of `TaskwireOperations`. */
+function tooLateNotice(page: Page): Locator {
+  return page.locator('.taskwire-operations__too-late').filter({ hasText: TOO_LATE });
+}
+
+test('the Cancel button of TaskwireOperations stops a cancellable job', async ({ page }) => {
+  await openInVuetifyMode(page);
+  await startJob(page, 'Export blotter');
+
+  const exporting = operationsRow(page, 'Exporting trade blotter');
+  // The job reports a percent first, so the button follows.
+  const cancel = exporting.getByRole('button', { name: 'Cancel', exact: true });
+  await expect(cancel).toBeVisible({ timeout: 15_000 });
+  await cancel.click();
+
+  // The job stops at its next report and leaves the register; the cancel was in time.
+  await expect(exporting).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByText(TOO_LATE)).toHaveCount(0);
+});
+
+test('a cancel that reaches the server after the job finished shows the too-late notice', async ({ page }) => {
+  test.setTimeout(120_000);
+  // Hold the cancel on its way to the server until the job has parked its result.
+  let held: Route | null = null;
+  await page.route('**/taskwire/*/cancel', (route) => {
+    held = route;
+  });
+  await openInVuetifyMode(page);
+  await startJob(page, 'Export blotter');
+
+  const exporting = operationsRow(page, 'Exporting trade blotter');
+  const cancel = exporting.getByRole('button', { name: 'Cancel', exact: true });
+  await expect(cancel).toBeVisible({ timeout: 15_000 });
+  await cancel.click();
+  await expect.poll(() => held !== null).toBe(true);
+
+  // The export runs to the end and parks its download; the cancel is still on its way.
+  const finished = operationsRow(page, 'Exporting trade blotter');
+  await expect(finished.getByRole('button', { name: 'Collect', exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(TOO_LATE)).toHaveCount(0);
+
+  // The server refuses it with 409: too late, and the page says so until the user dismisses it.
+  await held!.continue();
+  const notice = tooLateNotice(page);
+  await expect(notice).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(1000);
+  await expect(notice).toBeVisible();
+  await notice.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await expect(page.getByText(TOO_LATE)).toHaveCount(0);
+
+  // The result is untouched by the refused cancel.
+  await finished.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await expect(finished).toHaveCount(0, { timeout: 15_000 });
 });
