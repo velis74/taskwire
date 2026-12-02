@@ -16,7 +16,7 @@ import type { CancelOutcome, Operation } from '../operation/base/operation';
 import { DEFAULT_POLL_SETTINGS } from '../poll/poll';
 import { new_token } from '../reporter/operation-scope';
 import { DialogPresenter } from '../tab-hints/base/dialog-presenter';
-import { answerAt, DELAYED_MS, RESULT_WIRE, TIMINGS, TimedServer } from '../test-helpers/timed-server';
+import { answerAt, DELAYED_MS, LOST_ANSWER_MS, RESULT_WIRE, TIMINGS, TimedServer } from '../test-helpers/timed-server';
 
 const DIALOG = '5b0c8f7e-2222-4a7d-9c2e-5f5b6a7c8d90';
 
@@ -695,6 +695,37 @@ describe('cancel(): a register entry whose accepted cancel is never answered', (
 
         expect(server.cancels).toEqual([op.token]);
         expect(server.inFlight).toContain(`post ${DEFAULT_BASE_PATH}/${op.token}/cancel`);
+        expect(outcome.state).toBe('resolved');
+        expect(outcome.value).toBe(expected);
+        expect(op.closed).toBe(true);
+      } finally {
+        stop();
+      }
+    });
+  });
+});
+
+describe('cancel(): a register entry whose accepted cancel fails as a network error', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    it.each<[Ending, CancelOutcome]>([
+      ['cancelled', 'cancelled'],
+      ['done', 'too_late'],
+      ['failed', 'too_late'],
+    ])('a terminal document read before the error decides the outcome: %s -> %s', async (ending, expected) => {
+      const { op } = await adopted();
+      server.readTiming = readTiming;
+      server.lostWriteAnswer = 'network_error';
+      const stop = worker(op.token, ending, ending !== 'cancelled', QUICK_CLEAN_UP_MS);
+      try {
+        const outcome = outcomeOf(op.cancel());
+        await vi.advanceTimersByTimeAsync(LOST_ANSWER_MS + 500);
+        expect(server.cancels).toEqual([op.token]);
+        if (readTiming === 'error') {
+          // No read brought the terminal document before the request failed.
+          expect(outcome.state).toBe('rejected');
+          expect(outcome.reason?.message).toBe('Network Error');
+          return;
+        }
         expect(outcome.state).toBe('resolved');
         expect(outcome.value).toBe(expected);
         expect(op.closed).toBe(true);

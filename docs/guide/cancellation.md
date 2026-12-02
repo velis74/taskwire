@@ -115,7 +115,8 @@ resolves `'cancelled'`. A handle taken from `tw.register` reads its token from t
 the cancel, and a `close()` while a cancel waits takes effect once the outcome is known. The wait is
 as long as the operation takes to reach its next progress call. A `failed` operation gives
 `'too_late'`, never `'cancelled'`; its error stays on `progress.error` and on the handle's promise.
-Any other error, such as a 500 or a transport failure, rejects.
+Any other error, such as a 500 or a transport failure, rejects, unless the handle has already
+read the terminal document, which then decides the outcome.
 
 The shipped components show `'too_late'` as a notice with the operation's title, the text of
 `taskwire.cancel_too_late` (*The operation ended before it could be cancelled.*) and a Dismiss

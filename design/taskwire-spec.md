@@ -1011,13 +1011,16 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   while a cancel waits MUST take effect once the outcome is known. Only a `404` on the token's read
   before a terminal document arrives (`OperationGone`, the tombstone expired) MUST resolve
   `'too_late'`. On a closed handle `cancel()` sends nothing and resolves from the last document it
-  read. Any other error MUST reject. The outcome MUST be correct on every transport, every response
-  timing (a `202` answered at once, in the next macrotask or after a delay longer than the UI's
-  animations and debounces, and a rejected request) and every order of the `202`, the register read
-  that leaves the entry out and the push of the terminal document. Tests:
+  read. Any other error MUST reject, unless the handle already holds the outcome: a failed request
+  after the terminal document MUST NOT turn that outcome into a rejection. The outcome MUST be
+  correct on every transport, every response timing (a `202` answered at once, in the next
+  macrotask or after a delay longer than the UI's animations and debounces, a rejected request, and
+  an accepted request whose answer never arrives or fails) and every order of the `202`, the
+  register read that leaves the entry out and the push of the terminal document. Tests:
   `response-timing.spec.ts::cancel(): a register entry over a socket, every order of the drop, the push and the answer`,
   `response-timing.spec.ts::cancel(): a register entry that ends while the answer to its cancel travels`,
   `response-timing.spec.ts::cancel(): a register entry whose accepted cancel is never answered`,
+  `response-timing.spec.ts::cancel(): a register entry whose accepted cancel fails as a network error`,
   `response-timing.spec.ts::cancel(): a refused cancel at every timing of its answer`,
   `operation.spec.ts::a close() while a cancel waits takes effect once the terminal document decides the outcome`.
 

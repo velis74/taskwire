@@ -341,7 +341,7 @@ export class Operation<T> implements PromiseLike<T> {
    * document (see `CancelOutcome`), also while the request is unanswered; it arrives once the
    * operation reaches its next progress call. A `close()` meanwhile takes effect when the outcome is
    * known. On a closed handle it resolves from the last document without a request. Rejects on any
-   * other error.
+   * other error while the handle holds no outcome.
    */
   async cancel(): Promise<CancelOutcome> {
     if (this.#closed) return this.#cancelOutcome() ?? 'too_late';
@@ -373,13 +373,18 @@ export class Operation<T> implements PromiseLike<T> {
     }
   }
 
-  /** POST the cancel: `'too_late'` on a lost race, otherwise the outcome the handle holds now. */
+  /**
+   * POST the cancel: `'too_late'` on a lost race, otherwise the outcome the handle holds now. A
+   * failed request rejects only while the handle holds no outcome.
+   */
   async #sendCancel(): Promise<CancelOutcome | null> {
     try {
       await this.#host?.cancel(this.token);
     } catch (raised) {
-      if (!lostTheRace(raised)) throw raised;
-      return 'too_late';
+      if (lostTheRace(raised)) return 'too_late';
+      const held = this.#cancelOutcome();
+      if (held === null) throw raised;
+      return held;
     }
     return this.#cancelOutcome();
   }

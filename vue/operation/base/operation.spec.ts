@@ -233,6 +233,39 @@ describe('cancel() and close() (TW-CANCEL-014)', () => {
     expect(operation.closed).toBe(true);
   });
 
+  it('a failed cancel request on a handle that holds a parked result is too late', async () => {
+    const failure = Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' });
+    const operation = new Operation({
+      token: 'tok',
+      host: {
+        ...hostWith(),
+        cancel: async () => {
+          throw failure;
+        },
+      },
+    });
+    operation.applySnapshot({
+      rev: 1,
+      progress: progress({ state: 'waiting_input', percent: 100, result: { kind: 'report', value: 1 } }),
+    });
+    await expect(operation.cancel()).resolves.toBe('too_late');
+  });
+
+  it('a failed cancel request on a running operation rejects', async () => {
+    const failure = Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' });
+    const operation = new Operation({
+      token: 'tok',
+      host: {
+        ...hostWith(),
+        cancel: async () => {
+          throw failure;
+        },
+      },
+    });
+    operation.applySnapshot({ rev: 1, progress: progress({ percent: 40 }) });
+    await expect(operation.cancel()).rejects.toBe(failure);
+  });
+
   it('a token gone before its terminal document arrives is too late', async () => {
     const operation = new Operation({ token: 'tok', host: hostWith() });
     operation.applySnapshot({ rev: 1, progress: progress({ percent: 40 }), dialogs: [] });

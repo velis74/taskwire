@@ -149,7 +149,8 @@ terminal document the register leaves out, so neither a register read without th
 that arrives after the operation ended decides the outcome. A `close()` while a cancel waits takes
 effect once the outcome is known. A `failed` operation is never `'cancelled'`: its error is on
 `progress.error` and on the handle's promise. On a closed handle `cancel()` sends nothing and
-resolves from the last document it read. Any other error rejects.
+resolves from the last document it read. Any other error rejects, unless the handle has already
+read the terminal document, which then decides the outcome.
 
 `canCancel(operation)` is the predicate the shipped components use to offer a cancel. It is true
 while the handle is open and has read a document that:
