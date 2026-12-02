@@ -994,18 +994,21 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   progress call, and a cancel waits for one (TW-CANCEL-009).
 - **TW-CANCEL-014** **The TypeScript `Operation.cancel()` MUST resolve with a `CancelOutcome`,
   `'cancelled'` or `'too_late'`.** A `404`, a `409` (`taskwire.already_terminal`,
-  `taskwire.holds_an_uncollected_result`) or a `410` MUST resolve `'too_late'` at once. After the
-  `202` (TW-REST-009) it MUST resolve once the handle reads the outcome: `'cancelled'` for a
-  `cancelled` document, `'too_late'` for `done`, for `failed` and for a parked result. A `failed`
-  operation is never `'cancelled'`: its error stays on `progress.error` and on the handle's promise.
-  After the `202` a handle without a poller of its own (a register entry, TW-REG-002) MUST get one
-  and MUST NOT close when the register leaves its entry out (TW-REG-007): the register omits a
-  terminal entry, so only a read of the token brings the `cancelled` document. A handle that closes
-  before a terminal document arrives (`close()`, `OperationGone`) MUST resolve `'too_late'`; on a
-  closed handle `cancel()` sends nothing and resolves from the last document it read. Any other
-  error MUST reject. The outcome comes from the handle's own reads, so it MUST be correct on every
-  transport and every response timing: a `202` answered at once, in the next macrotask or after a
-  delay longer than the UI's animations and debounces, and a rejected request.
+  `taskwire.holds_an_uncollected_result`) or a `410` MUST resolve `'too_late'` at once. Once the
+  request is sent the outcome MUST come from the token's terminal document, by a read or a push:
+  `'cancelled'` for a `cancelled` document, `'too_late'` for `done`, for `failed` and for a parked
+  result. A `failed` operation is never `'cancelled'`: its error stays on `progress.error` and on the
+  handle's promise. A register read that leaves the entry out (TW-REG-007) and a `202` that arrives
+  after the operation ended MUST NOT decide the outcome: a handle without a poller of its own (a
+  register entry, TW-REG-002) MUST get one before the request is sent and MUST NOT close when the
+  register leaves its entry out, and the terminal document stays readable (TW-RET-004). A `close()`
+  while a cancel waits MUST take effect once the outcome is known. Only a `404` on the token's read
+  before a terminal document arrives (`OperationGone`, the tombstone expired) MUST resolve
+  `'too_late'`. On a closed handle `cancel()` sends nothing and resolves from the last document it
+  read. Any other error MUST reject. The outcome MUST be correct on every transport, every response
+  timing (a `202` answered at once, in the next macrotask or after a delay longer than the UI's
+  animations and debounces, and a rejected request) and every order of the `202`, the register read
+  that leaves the entry out and the push of the terminal document.
 
 ### 2.18 Delivery decision (`TW-DEL-*`)
 
@@ -1822,7 +1825,7 @@ class Operation<T> implements PromiseLike<T> {
   dismiss(): Promise<void>;                     // releases and discards; removes it for every tab
   show(): void; hide(): void;                   // this tab's visible collection; purely local
   mute(): void; unmute(): void; clearOverride(): void;
-  close(): void;                                // automatic on a terminal state
+  close(): void;                                // automatic on a terminal state; after a waiting cancel's outcome
 }
 
 type CancelOutcome = 'cancelled' | 'too_late';

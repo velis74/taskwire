@@ -63,7 +63,7 @@ export class OperationFailed extends Error {
  * How a `cancel()` ended. `'cancelled'`: the handle read the terminal `cancelled` document.
  * `'too_late'`: anything else - the server refused the cancel with a lost race (`409`
  * `taskwire.already_terminal` or `taskwire.holds_an_uncollected_result`, `404`, `410`), or the
- * operation ended `done` or `failed`, parked a result, or the handle closed before a terminal
+ * operation ended `done` or `failed`, parked a result, or its token read `404` before a terminal
  * document arrived. A `failed` operation is never `'cancelled'`: its error is on `progress.error`
  * and on the handle's promise.
  */
@@ -161,6 +161,12 @@ export class Operation<T> implements PromiseLike<T> {
   #percentReported = false;
 
   #closed = false;
+
+  /** `cancel()` calls waiting for their outcome; `close()` waits for them (TW-CANCEL-014). */
+  #cancelsWaiting = 0;
+
+  /** `close()` ran while a cancel waited for its outcome. */
+  #closeDeferred = false;
 
   /** Whether `release()` has run; it runs once. */
   #released = false;
@@ -331,13 +337,23 @@ export class Operation<T> implements PromiseLike<T> {
    *
    * Resolves `'too_late'` at once on a `404`, `409` (`taskwire.already_terminal`,
    * `taskwire.holds_an_uncollected_result`) or `410`; an entry holding a result is released with
-   * `dismiss()` (TW-CANCEL-010). After a `202` it resolves once the outcome is known (see
-   * `CancelOutcome`), which takes as long as the operation takes to reach its next progress call.
-   * On a closed handle it resolves from the last document without a request. Rejects on any other
-   * error.
+   * `dismiss()` (TW-CANCEL-010). Once the request is sent the outcome comes from the token's terminal
+   * document (see `CancelOutcome`), which takes as long as the operation takes to reach its next
+   * progress call; a `close()` meanwhile takes effect when the outcome is known. On a closed handle
+   * it resolves from the last document without a request. Rejects on any other error.
    */
   async cancel(): Promise<CancelOutcome> {
     if (this.#closed) return this.#cancelOutcome() ?? 'too_late';
+    this.#cancelsWaiting += 1;
+    try {
+      return await this.#requestCancel();
+    } finally {
+      this.#cancelsWaiting -= 1;
+      if (this.#cancelsWaiting === 0 && this.#closeDeferred) this.#close();
+    }
+  }
+
+  async #requestCancel(): Promise<CancelOutcome> {
     try {
       await this.#host?.cancel(this.token);
     } catch (raised) {
@@ -356,7 +372,10 @@ export class Operation<T> implements PromiseLike<T> {
     });
   }
 
-  /** The outcome a cancel has from what the handle holds now; `null` while the operation runs. */
+  /**
+   * The outcome a cancel has from what the handle holds now; `null` while the operation runs. A
+   * handle closes without a terminal document only when its token reads `404` (`markGone()`).
+   */
   #cancelOutcome(): CancelOutcome | null {
     const progress = this.#progress;
     if (progress?.state === 'cancelled') return 'cancelled';
@@ -440,9 +459,18 @@ export class Operation<T> implements PromiseLike<T> {
 
   /**
    * Stop watching: releases the poller and disables the four writes. Automatic on a terminal state;
-   * idempotent. `show`, `hide` and the override map keep working.
+   * idempotent. `show`, `hide` and the override map keep working. While a `cancel()` waits for its
+   * outcome the handle stays open and closes once the outcome is known (TW-CANCEL-014).
    */
   close(): void {
+    if (this.#cancelsWaiting > 0) {
+      this.#closeDeferred = true;
+      return;
+    }
+    this.#close();
+  }
+
+  #close(): void {
     if (this.#closed) return;
     this.#closed = true;
     if (!this.#released) {
@@ -530,7 +558,7 @@ export class Operation<T> implements PromiseLike<T> {
       if (progress.state === 'done') this.#settle(() => this.#resolve?.(undefined as T));
       else this.#settle(() => this.#reject?.(new OperationFailed(this.token, progress)));
     }
-    this.close();
+    this.#close();
   }
 
   /**
@@ -540,7 +568,7 @@ export class Operation<T> implements PromiseLike<T> {
   markGone(): void {
     this.#settle(() => this.#reject?.(new OperationGone(this.token)));
     this.#withdrawOpenDialogs();
-    this.close();
+    this.#close();
   }
 
   /**
@@ -549,7 +577,7 @@ export class Operation<T> implements PromiseLike<T> {
    */
   departed(): void {
     this.#withdrawOpenDialogs();
-    this.close();
+    this.#close();
   }
 
   /**
@@ -558,7 +586,7 @@ export class Operation<T> implements PromiseLike<T> {
    */
   dropSilently(): void {
     this.#settle(() => this.#resolve?.(undefined as T));
-    this.close();
+    this.#close();
   }
 
   #settle(action: () => void): void {

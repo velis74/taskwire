@@ -199,3 +199,31 @@ describe('canCancel()', () => {
     expect(canCancel(after(...documents))).toBe(expected);
   });
 });
+
+describe('cancel() and close() (TW-CANCEL-014)', () => {
+  it('a close() while a cancel waits takes effect once the terminal document decides the outcome', async () => {
+    const operation = new Operation({ token: 'tok', host: hostWith() });
+    operation.applySnapshot({ rev: 1, progress: progress({ percent: 40 }), dialogs: [] });
+    let outcome: string | null = null;
+    void operation.cancel().then((value) => {
+      outcome = value;
+    });
+    operation.close();
+    await Promise.resolve();
+    expect(operation.closed).toBe(false);
+
+    operation.applySnapshot({ rev: 2, progress: progress({ state: 'cancelled', percent: 40 }), dialogs: [] });
+    await vi.waitFor(() => expect(outcome).toBe('cancelled'));
+    expect(operation.closed).toBe(true);
+  });
+
+  it('a token gone before its terminal document arrives is too late', async () => {
+    const operation = new Operation({ token: 'tok', host: hostWith() });
+    operation.applySnapshot({ rev: 1, progress: progress({ percent: 40 }), dialogs: [] });
+    const outcome = operation.cancel();
+    await Promise.resolve();
+    operation.markGone();
+    await expect(outcome).resolves.toBe('too_late');
+    expect(operation.closed).toBe(true);
+  });
+});

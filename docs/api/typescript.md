@@ -139,15 +139,16 @@ if (canCancel(operation)) {
 | Outcome | When |
 | --- | --- |
 | `'cancelled'` | the handle read the terminal `cancelled` document |
-| `'too_late'` | the server answered 404, 409 (`taskwire.already_terminal`, `taskwire.holds_an_uncollected_result`) or 410; or, after the 202, the operation ended `done` or `failed` or parked a result; or the handle closed before a terminal document arrived |
+| `'too_late'` | the server answered 404, 409 (`taskwire.already_terminal`, `taskwire.holds_an_uncollected_result`) or 410; or the operation ended `done` or `failed` or parked a result; or, after the 202, the token read 404 before a terminal document arrived |
 
 A 404, 409 or 410 resolves at once. A 202 is a request, so the promise stays pending until the
-handle reads the operation's next state change that decides it, which is as late as the
-operation's next progress call. A handle from `tw.register` has no poller of its own; after the
-202 it gets one, which reads the terminal document the register leaves out. A `failed` operation is
-never `'cancelled'`: its error is on
-`progress.error` and on the handle's promise. On a closed handle `cancel()` sends nothing and
-resolves from the last document it read. Any other error rejects.
+handle reads or is pushed the operation's terminal document, which is as late as the operation's
+next progress call. A handle from `tw.register` has no poller of its own; it gets one when it sends
+the cancel, which reads the terminal document the register leaves out, so neither a register read
+without the entry nor a 202 that arrives after the operation ended decides the outcome. A `close()`
+while a cancel waits takes effect once the outcome is known. A `failed` operation is never
+`'cancelled'`: its error is on `progress.error` and on the handle's promise. On a closed handle
+`cancel()` sends nothing and resolves from the last document it read. Any other error rejects.
 
 `canCancel(operation)` is the predicate the shipped components use to offer a cancel. It is true
 while the handle is open and has read a document that:

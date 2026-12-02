@@ -102,15 +102,19 @@ the busy dialog of `taskwire/vuetify` offer Cancel by this predicate.
 
 - `'cancelled'`: the handle read the terminal `cancelled` document.
 - `'too_late'`: the server answered 404, 409 (`taskwire.already_terminal`,
-  `taskwire.holds_an_uncollected_result`) or 410, or the operation ended `done` or `failed` or
-  parked a result after the 202, or the handle closed before a terminal document arrived.
+  `taskwire.holds_an_uncollected_result`) or 410 to the cancel; or the operation ended `done` or
+  `failed` or parked a result; or, after the 202, its token reads 404 before a terminal document
+  arrives (the tombstone has expired or the token is unknown).
 
-A refusal resolves at once. After the 202 the promise waits for the operation's next state that
-decides it, which is as late as the operation's next progress call. A handle taken from
-`tw.register` reads its token from the 202 on, so it reads the terminal document that the register
-leaves out. A `failed` operation gives `'too_late'`, never `'cancelled'`; its error stays on
-`progress.error` and on the handle's promise. Any other error, such as a 500 or a transport
-failure, rejects.
+A refusal resolves at once. Once the request is sent the outcome comes from the operation's
+terminal document, whichever brings it first: the token's own reads or a push. A register read that
+no longer lists the operation, and a 202 that arrives after it has ended, decide nothing: the
+terminal document stays readable for `settings.tombstone_ttl`, so an operation this cancel stopped
+resolves `'cancelled'`. A handle taken from `tw.register` reads its token from the moment it sends
+the cancel, and a `close()` while a cancel waits takes effect once the outcome is known. The wait is
+as long as the operation takes to reach its next progress call. A `failed` operation gives
+`'too_late'`, never `'cancelled'`; its error stays on `progress.error` and on the handle's promise.
+Any other error, such as a 500 or a transport failure, rejects.
 
 The shipped components show `'too_late'` as a notice with the operation's title, the text of
 `taskwire.cancel_too_late` (*The operation ended before it could be cancelled.*) and a Dismiss

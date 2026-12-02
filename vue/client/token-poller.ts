@@ -189,6 +189,15 @@ export class TokenPoller {
   }
 
   /**
+   * Take over a handle that has already read its document (a register entry): a `404` on this loop
+   * is then a disappearance (TW-TS-004), not the end of a search.
+   */
+  attachReadHandle(handle: Operation<unknown>): void {
+    if (handle.seen) this.seen = true;
+    this.attachHandle(handle);
+  }
+
+  /**
    * Take the handle a push adopted for this token, if this loop has none of its own; one token is
    * one handle and one poller (TW-TS-005).
    */

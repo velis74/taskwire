@@ -470,18 +470,19 @@ export class Taskwire implements OperationHost, RegisterClient {
    * `202` is a request, not a completion (TW-CANCEL-003); no local state changes (TW-CANCEL-001).
    * Throws on any non-2xx.
    *
-   * After a `202` a handle without a poller of its own (a register entry) gets one: the register
-   * leaves out terminal entries, so only a read of the token brings the `cancelled` document that
-   * `Operation.cancel()` resolves on (TW-CANCEL-014).
+   * Before the request a handle without a poller of its own (a register entry) gets one: the
+   * register leaves out a terminal entry, so only a read of the token brings the terminal document
+   * that `Operation.cancel()` resolves on, whichever arrives first of the answer, the register read
+   * and the push (TW-CANCEL-014).
    */
   async cancel(token: string): Promise<void> {
+    const handle = this.handles.get(token);
+    if (handle !== undefined && !handle.closed && !this.pollers.has(token)) {
+      this.registerState.noteOwnPoller(token);
+      this.pollerFor(token).attachReadHandle(handle);
+    }
     try {
       await this.calls.cancel(token);
-      const handle = this.handles.get(token);
-      if (handle !== undefined && !handle.closed && !this.pollers.has(token)) {
-        this.registerState.noteOwnPoller(token);
-        this.pollerFor(token).attachHandle(handle);
-      }
     } finally {
       this.noteWrite(token);
     }

@@ -457,15 +457,18 @@ describe('attachMuxws: run(fn) answers at every timing while the socket carries 
  */
 const CLEAN_UP_MS = 2 * DELAYED_MS;
 
+/** A clean-up shorter than every client delay: the operation ends while the cancel's answer travels. */
+const QUICK_CLEAN_UP_MS = 100;
+
 type Ending = 'cancelled' | 'done' | 'result' | 'failed';
 
-function worker(token: string, ending: Ending, ignoreCancel: boolean): () => void {
+function worker(token: string, ending: Ending, ignoreCancel: boolean, cleanUpMs = CLEAN_UP_MS): () => void {
   let percent = 20;
-  let endsAt: number | null = ignoreCancel ? Date.now() + CLEAN_UP_MS : null;
+  let endsAt: number | null = ignoreCancel ? Date.now() + cleanUpMs : null;
   const timer = setInterval(() => {
     const stored = server.operations.get(token);
     if (stored === undefined) return;
-    if (endsAt === null && stored.cancelRequested) endsAt = Date.now() + CLEAN_UP_MS;
+    if (endsAt === null && stored.cancelRequested) endsAt = Date.now() + cleanUpMs;
     if (endsAt !== null && Date.now() >= endsAt) {
       clearInterval(timer);
       if (ending === 'result') server.commit(token, 'waiting_input', { percent: 100, result: RESULT_WIRE });
@@ -610,6 +613,132 @@ describe('cancel(): a register entry, at every timing of the cancel and the read
         } finally {
           stop();
         }
+      });
+    });
+  });
+});
+
+describe('cancel(): a register entry that ends while the answer to its cancel travels', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    describe.each(TIMINGS)('the cancel answers %s', (writeTiming) => {
+      it.each<[Ending, CancelOutcome]>([
+        ['cancelled', 'cancelled'],
+        ['done', 'too_late'],
+        ['failed', 'too_late'],
+      ])('the outcome is the end the token reads, not the dropped entry: %s -> %s', async (ending, expected) => {
+        const { op } = await adopted();
+        server.readTiming = readTiming;
+        server.writeTiming = writeTiming;
+        const stop = worker(op.token, ending, ending !== 'cancelled', QUICK_CLEAN_UP_MS);
+        try {
+          const outcome = outcomeOf(op.cancel());
+          // The register is read on its ladder while the answer travels and leaves the ended entry out.
+          await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+          if (writeTiming === 'error') {
+            expect(outcome.state).toBe('rejected');
+            return;
+          }
+          server.readTiming = 'immediate';
+          await vi.advanceTimersByTimeAsync(2 * DEFAULT_POLL_SETTINGS.ceilingMs);
+
+          expect(server.cancels).toEqual([op.token]);
+          expect(outcome.state).toBe('resolved');
+          expect(outcome.value).toBe(expected);
+          expect(op.closed).toBe(true);
+          expect(tw.register.map((entry) => entry.token)).not.toContain(op.token);
+        } finally {
+          stop();
+        }
+      });
+
+      it('an accepted cancel whose document is gone once the entry is dropped is too late', async () => {
+        const { op } = await adopted();
+        server.readTiming = readTiming;
+        server.writeTiming = writeTiming;
+        const outcome = outcomeOf(op.cancel());
+        await vi.advanceTimersByTimeAsync(10);
+        // The operation ends and its tombstone expires before the client reads the token.
+        server.commit(op.token, 'cancelled', { percent: 20 });
+        server.remove(op.token);
+        await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+        if (writeTiming === 'error') {
+          expect(outcome.state).toBe('rejected');
+          return;
+        }
+        server.readTiming = 'immediate';
+        await vi.advanceTimersByTimeAsync(2 * DEFAULT_POLL_SETTINGS.ceilingMs);
+
+        expect(outcome.state).toBe('resolved');
+        expect(outcome.value).toBe('too_late');
+        expect(op.closed).toBe(true);
+      });
+    });
+  });
+});
+
+/**
+ * Where the register drop, the terminal push and the answer to the cancel fall relative to each
+ * other: the steps before the answer, then the steps after it. `drop` is a register read that leaves
+ * the ended entry out; `push` is the push of the terminal document. An order without `push` lost it.
+ */
+type Step = 'drop' | 'push';
+
+const ORDERS: readonly [string, readonly Step[], readonly Step[]][] = [
+  ['drop, push, answer', ['drop', 'push'], []],
+  ['push, drop, answer', ['push', 'drop'], []],
+  ['drop, answer, push', ['drop'], ['push']],
+  ['push, answer, drop', ['push'], ['drop']],
+  ['answer, drop, push', [], ['drop', 'push']],
+  ['answer, push, drop', [], ['push', 'drop']],
+  ['drop, answer, push lost', ['drop'], []],
+  ['answer, drop, push lost', [], ['drop']],
+];
+
+describe('cancel(): a register entry over a socket, every order of the drop, the push and the answer', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    // On a healthy socket the token is read once and the push brings the rest (TW-TS-007): a lost
+    // push after a failed read waits for the resync of a reconnect.
+    const orders = readTiming === 'error' ? ORDERS.filter(([, b, a]) => [...b, ...a].includes('push')) : ORDERS;
+    describe.each(TIMINGS)('the cancel answers %s', (writeTiming) => {
+      describe.each(orders)('%s', (_name, before, after) => {
+        it.each<['cancelled' | 'done', CancelOutcome]>([
+          ['cancelled', 'cancelled'],
+          ['done', 'too_late'],
+        ])('ends %s -> %s', async (ending, expected) => {
+          const { op } = await adopted();
+          const peer = new PushingPeer();
+          attachMuxws(tw, peer as never, { routeCalls: false });
+          server.readTiming = readTiming;
+          server.writeTiming = writeTiming;
+          const outcome = outcomeOf(op.cancel());
+          await vi.advanceTimersByTimeAsync(10);
+          expect(server.requests).toContain(`post ${DEFAULT_BASE_PATH}/${op.token}/cancel`);
+          server.commit(op.token, ending, { percent: ending === 'done' ? 100 : 20 });
+
+          const other = new_token();
+          const play = async (step: Step): Promise<void> => {
+            if (step === 'push') peer.publish(op.token);
+            else {
+              // A push for a token the client does not know is a membership change: one register read.
+              server.start(other);
+              peer.publish(other);
+            }
+            await vi.advanceTimersByTimeAsync(100);
+          };
+          for (const step of before) await play(step);
+          await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+          if (writeTiming === 'error') {
+            expect(outcome.state).toBe('rejected');
+            return;
+          }
+          for (const step of after) await play(step);
+          server.readTiming = 'immediate';
+          await vi.advanceTimersByTimeAsync(2 * DEFAULT_POLL_SETTINGS.ceilingMs);
+
+          expect(outcome.state).toBe('resolved');
+          expect(outcome.value).toBe(expected);
+          expect(op.closed).toBe(true);
+        });
       });
     });
   });
