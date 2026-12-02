@@ -998,12 +998,14 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   `202` (TW-REST-009) it MUST resolve once the handle reads the outcome: `'cancelled'` for a
   `cancelled` document, `'too_late'` for `done`, for `failed` and for a parked result. A `failed`
   operation is never `'cancelled'`: its error stays on `progress.error` and on the handle's promise.
-  A handle that closes before a terminal document arrives (`close()`, the register dropping the
-  entry, `OperationGone`) MUST resolve `'too_late'`; on a closed handle `cancel()` sends nothing and
-  resolves from the last document it read. Any other error MUST reject. The outcome comes from the
-  handle's own reads, so it MUST be correct on every transport and every response timing: a
-  `202` answered at once, in the next macrotask or after a delay longer than the UI's animations and
-  debounces, and a rejected request.
+  After the `202` a handle without a poller of its own (a register entry, TW-REG-002) MUST get one
+  and MUST NOT close when the register leaves its entry out (TW-REG-007): the register omits a
+  terminal entry, so only a read of the token brings the `cancelled` document. A handle that closes
+  before a terminal document arrives (`close()`, `OperationGone`) MUST resolve `'too_late'`; on a
+  closed handle `cancel()` sends nothing and resolves from the last document it read. Any other
+  error MUST reject. The outcome comes from the handle's own reads, so it MUST be correct on every
+  transport and every response timing: a `202` answered at once, in the next macrotask or after a
+  delay longer than the UI's animations and debounces, and a rejected request.
 
 ### 2.18 Delivery decision (`TW-DEL-*`)
 

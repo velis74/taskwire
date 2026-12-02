@@ -143,7 +143,9 @@ if (canCancel(operation)) {
 
 A 404, 409 or 410 resolves at once. A 202 is a request, so the promise stays pending until the
 handle reads the operation's next state change that decides it, which is as late as the
-operation's next progress call. A `failed` operation is never `'cancelled'`: its error is on
+operation's next progress call. A handle from `tw.register` has no poller of its own; after the
+202 it gets one, which reads the terminal document the register leaves out. A `failed` operation is
+never `'cancelled'`: its error is on
 `progress.error` and on the handle's promise. On a closed handle `cancel()` sends nothing and
 resolves from the last document it read. Any other error rejects.
 

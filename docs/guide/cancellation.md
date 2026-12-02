@@ -106,7 +106,9 @@ the busy dialog of `taskwire/vuetify` offer Cancel by this predicate.
   parked a result after the 202, or the handle closed before a terminal document arrived.
 
 A refusal resolves at once. After the 202 the promise waits for the operation's next state that
-decides it, which is as late as the operation's next progress call. A `failed` operation gives
+decides it, which is as late as the operation's next progress call. A handle taken from
+`tw.register` reads its token from the 202 on, so it reads the terminal document that the register
+leaves out. A `failed` operation gives
 `'too_late'`, never `'cancelled'`; its error stays on `progress.error` and on the handle's promise.
 Any other error, such as a 500 or a transport failure, rejects.
 

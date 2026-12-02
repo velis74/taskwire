@@ -293,6 +293,14 @@ export class RegisterState {
     }, this.ladder.resume());
   }
 
+  /**
+   * The handle of `token` got a poller of its own: its poller's reads settle it, and leaving the
+   * register no longer closes it (TW-CANCEL-014).
+   */
+  noteOwnPoller(token: string): void {
+    this.adopted.delete(token);
+  }
+
   /** Rebuild the merged view. */
   refresh(): void {
     if (!this.running || this.stopped) return;

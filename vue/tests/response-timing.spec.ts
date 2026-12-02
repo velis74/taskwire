@@ -12,7 +12,7 @@ import { resetTaskwireConfig, taskwireConfig } from '../client/config';
 import { Taskwire } from '../client/taskwire';
 import { DEFAULT_BASE_PATH } from '../client/types';
 import { attachMuxws } from '../muxws/muxws';
-import type { Operation } from '../operation/base/operation';
+import type { CancelOutcome, Operation } from '../operation/base/operation';
 import { DEFAULT_POLL_SETTINGS } from '../poll/poll';
 import { new_token } from '../reporter/operation-scope';
 import { DialogPresenter } from '../tab-hints/base/dialog-presenter';
@@ -563,6 +563,59 @@ describe('cancel(): the cancel and the reads answer at every timing', () => {
 
         expect(outcome.state).not.toBe('pending');
         if (outcome.state === 'resolved') expect(outcome.value).toBe('too_late');
+      });
+    });
+  });
+});
+
+/**
+ * A shared operation started elsewhere, read only through `tw.register`: its handle has no poller of
+ * its own, and the polled register leaves it out once it is terminal.
+ */
+async function adopted(): Promise<{ op: Operation<unknown> }> {
+  const token = new_token();
+  server.start(token);
+  server.commit(token, 'running', { percent: 20, cancellable: true });
+  void tw.register;
+  await vi.advanceTimersByTimeAsync(1000);
+  const op = tw.register.find((entry) => entry.token === token);
+  expect(op?.progress?.percent).toBe(20);
+  return { op: op as Operation<unknown> };
+}
+
+describe('cancel(): a register entry, at every timing of the cancel and the reads', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    describe.each(TIMINGS)('the cancel answers %s', (writeTiming) => {
+      it.each<[Ending, CancelOutcome]>([
+        ['cancelled', 'cancelled'],
+        ['done', 'too_late'],
+        ['failed', 'too_late'],
+      ])('an accepted cancel resolves on the end the token reads: %s -> %s', async (ending, expected) => {
+        const { op } = await adopted();
+        server.readTiming = readTiming;
+        server.writeTiming = writeTiming;
+        const stop = worker(op.token, ending, ending !== 'cancelled');
+        try {
+          const outcome = outcomeOf(op.cancel());
+          await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+          if (writeTiming === 'error') {
+            expect(outcome.state).toBe('rejected');
+            expect(server.cancels).toEqual([]);
+            return;
+          }
+          expect(outcome.state).toBe('pending');
+
+          await vi.advanceTimersByTimeAsync(CLEAN_UP_MS + SETTLE_MS);
+          server.readTiming = 'immediate';
+          await vi.advanceTimersByTimeAsync(2 * DEFAULT_POLL_SETTINGS.ceilingMs);
+
+          expect(outcome.state).toBe('resolved');
+          expect(outcome.value).toBe(expected);
+          expect(op.closed).toBe(true);
+          expect(tw.register.map((entry) => entry.token)).not.toContain(op.token);
+        } finally {
+          stop();
+        }
       });
     });
   });
