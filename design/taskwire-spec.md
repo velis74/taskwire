@@ -979,10 +979,10 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
 - **TW-CANCEL-012** `operation()` MUST write `Progress.cancellable` with the document it opens or
   continues: the operation's `raise_on_cancel` when it has one, else `settings.raise_on_cancel`, in
   both languages (`raise_on_cancel=` in Python, `raiseOnCancel` in TypeScript). The value MUST NOT
-  change while the operation lives (TW-CANCEL-008); a per-call `raise_on_cancel` on `set()` does not
-  rewrite it. A reader MUST read an absent `cancellable` as `false`, and a `queued` document written
-  by `mark_queued()` or a call receipt (TW-CALL-003) carries `false` until `operation()` opens: a
-  UI offers no cancel to an operation that may not act on one.
+  change while the operation lives; a per-call `raise_on_cancel` on `set()` and a child reporter's own
+  value (TW-CANCEL-003) do not rewrite it. A reader MUST read an absent `cancellable` as `false`, and a
+  `queued` document written by `mark_queued()` or a call receipt (TW-CALL-003) carries `false` until
+  `operation()` opens: a UI offers no cancel to an operation that may not act on one.
 - **TW-CANCEL-013** **A UI MUST offer a cancel only for an operation for which
   `canCancel(operation)` holds**, exported from `taskwire` and used by every shipped component
   (TW-PKG-005, TW-PKG-006). It holds while the handle is open and has read a document, that document

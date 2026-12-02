@@ -210,7 +210,7 @@ export async function operationScope(opts: OperationOptions): Promise<OperationS
   } else {
     progress = openingProgress({ state: 'running', ns, ...identityOf(opts) });
   }
-  // `cancellable` is the opening policy: the operation-level one, else the settings' (TW-CANCEL-008).
+  // `cancellable` is the opening policy: the operation-level one, else the settings' (TW-CANCEL-012).
   progress.cancellable = opts.raiseOnCancel ?? settings.raiseOnCancel;
 
   const reporter = new Reporter({

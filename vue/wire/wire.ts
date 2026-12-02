@@ -272,7 +272,7 @@ export interface Progress {
   originConnection: string | null;
   /**
    * Whether the running operation acts on a cancel: its resolved `raiseOnCancel`, written when it
-   * opens and fixed for its life (TW-CANCEL-008). Absent or `null` reads as `false`: a `queued`
+   * opens and fixed for its life (TW-CANCEL-012). Absent or `null` reads as `false`: a `queued`
    * document and a document from an older writer do not offer a cancel. Parsed and serialised
    * always as a boolean.
    */

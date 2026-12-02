@@ -501,7 +501,7 @@ class Progress:
     from nothing else (TW-PROG-012).
 
     `cancellable` is the operation's resolved `raise_on_cancel`, written when `operation()` opens and
-    unchanged after (TW-CANCEL-008, TW-CANCEL-012). An absent field and a `queued` document opened by
+    unchanged after (TW-CANCEL-012). An absent field and a `queued` document opened by
     `mark_queued()` read `False`: a UI offers no cancel for an operation that may not stop on one.
     """
 

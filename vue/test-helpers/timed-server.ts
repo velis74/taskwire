@@ -169,7 +169,7 @@ export class TimedServer {
     stored.rev += 1;
     stored.progress = progressWire(state, {
       result_kind: stored.progress.result_kind,
-      // Written once when the operation opens, then fixed (TW-CANCEL-008).
+      // Written once when the operation opens, then fixed (TW-CANCEL-012).
       ...(stored.progress.cancellable === undefined ? {} : { cancellable: stored.progress.cancellable }),
       ...over,
     });

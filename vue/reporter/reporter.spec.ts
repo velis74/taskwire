@@ -804,7 +804,7 @@ describe('cancellation', () => {
     expect(store.commits.map((progress) => progress.cancellable)).toEqual(store.commits.map(() => false));
   });
 
-  it('keeps cancellable fixed for the life of the operation, whatever a call passes (TW-CANCEL-008)', async () => {
+  it('keeps cancellable fixed for the life of the operation, whatever a call passes (TW-CANCEL-012)', async () => {
     const store = new RecordingStore();
     const token = new_token();
     const eagerly = { ...options(store, token), settings: { ...DEFAULT_SETTINGS, progressInterval: 0 } };

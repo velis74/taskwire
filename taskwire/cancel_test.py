@@ -484,7 +484,7 @@ async def test_the_opening_write_records_the_resolved_raise_on_cancel(configured
 
 @pytest.mark.usefixtures("_unthrottled")
 async def test_cancellable_is_fixed_for_the_life_of_the_operation():
-    """TW-CANCEL-008: neither a later change of `settings.raise_on_cancel` nor a per-call
+    """TW-CANCEL-012: neither a later change of `settings.raise_on_cancel` nor a per-call
     `raise_on_cancel` changes what the document says."""
     store = MemoryStore()
     token = new_token()
