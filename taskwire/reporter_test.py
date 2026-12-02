@@ -548,6 +548,24 @@ def test_operation_sync_form_runs_children_on_its_loop():
     assert all(loop is observed["loop"] for loop in store.commit_loops)
 
 
+async def test_async_form_runs_children_sync_calls_from_a_thread_on_its_loop():
+    """TW-API-003: in `async with operation(...)`, a child's synchronous calls made from a worker thread run on the
+    operation's loop."""
+    store = LoopRecordingStore()
+    async with operation(new_token(), session=NS, store=store, result_kind="report") as reporter:
+        child = reporter.subtask(0.0, 50.0)
+
+        def worker() -> None:
+            child.sync.set(percent=50.0)
+            child.sync.flush()
+
+        await asyncio.wait_for(asyncio.to_thread(worker), timeout=10)
+
+    loop = asyncio.get_running_loop()
+    assert store.commit_loops
+    assert all(commit_loop is loop for commit_loop in store.commit_loops)
+
+
 def test_sync_form_on_the_operations_own_loop_raises():
     """TW-API-003: a synchronous call made on the thread that runs the operation's loop raises `RuntimeError`
     instead of waiting on that loop, for the root and for its children."""
