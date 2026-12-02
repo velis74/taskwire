@@ -216,7 +216,7 @@ describe('TaskwireBusy', () => {
 });
 
 describe('TaskwireBusy: cancelling a listed call', () => {
-  const NOTICE = 'The operation finished before the cancel reached the server.';
+  const NOTICE = 'The operation ended before it could be cancelled.';
 
   function hostless(): OperationHost {
     const noop = (): undefined => undefined;

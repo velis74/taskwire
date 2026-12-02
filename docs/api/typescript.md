@@ -130,7 +130,7 @@ import { canCancel, type CancelOutcome } from 'taskwire';
 
 if (canCancel(operation)) {
   const outcome: CancelOutcome = await operation.cancel();
-  if (outcome === 'too_late') showNotice('The operation finished before the cancel reached the server.');
+  if (outcome === 'too_late') showNotice('The operation ended before it could be cancelled.');
 }
 ```
 

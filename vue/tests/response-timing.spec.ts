@@ -499,13 +499,12 @@ async function running(): Promise<{ op: Operation<unknown> }> {
 describe('cancel(): the cancel and the reads answer at every timing', () => {
   describe.each(TIMINGS)('reads answer %s', (readTiming) => {
     describe.each(TIMINGS)('the cancel answers %s', (writeTiming) => {
-      it.each<[Ending, 'cancelled' | 'too_late' | 'not_cancelled']>([
+      it.each<[Ending, CancelOutcome]>([
         ['cancelled', 'cancelled'],
         ['done', 'too_late'],
         ['result', 'too_late'],
-        // A failure is never reported as a cancel; whether it resolves `too_late` or rejects is the
-        // documented choice of `cancel()`.
-        ['failed', 'not_cancelled'],
+        // A failure is never reported as a cancel (TW-CANCEL-014).
+        ['failed', 'too_late'],
       ])('an accepted cancel waits for the end: %s -> %s', async (ending, expected) => {
         const { op } = await running();
         server.readTiming = readTiming;
@@ -531,13 +530,8 @@ describe('cancel(): the cancel and the reads answer at every timing', () => {
           server.readTiming = 'immediate';
           await vi.advanceTimersByTimeAsync(SETTLE_MS);
 
-          if (expected === 'not_cancelled') {
-            expect(outcome.state).not.toBe('pending');
-            if (outcome.state === 'resolved') expect(outcome.value).toBe('too_late');
-          } else {
-            expect(outcome.state).toBe('resolved');
-            expect(outcome.value).toBe(expected);
-          }
+          expect(outcome.state).toBe('resolved');
+          expect(outcome.value).toBe(expected);
         } finally {
           stop();
         }

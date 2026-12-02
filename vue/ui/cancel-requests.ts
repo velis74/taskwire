@@ -13,7 +13,7 @@ export const CANCEL_CAPTIONS = {
   cancelling: { key: 'taskwire.cancelling', text: 'Cancelling' },
   tooLate: {
     key: 'taskwire.cancel_too_late',
-    text: 'The operation finished before the cancel reached the server.',
+    text: 'The operation ended before it could be cancelled.',
   },
   dismiss: { key: 'taskwire.dismiss', text: 'Dismiss' },
 } satisfies Record<string, Text>;

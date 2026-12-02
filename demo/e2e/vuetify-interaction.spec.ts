@@ -161,7 +161,7 @@ test('TaskwireFooter draws the selected operation and leaves with the Vuetify mo
   await expect(footer).toBeHidden();
 });
 
-const TOO_LATE = 'The operation finished before the cancel reached the server.';
+const TOO_LATE = 'The operation ended before it could be cancelled.';
 
 /** The row of `TaskwireOperations` that holds `title`. */
 function operationsRow(page: Page, title: string): Locator {

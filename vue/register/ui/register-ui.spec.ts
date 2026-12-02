@@ -153,7 +153,7 @@ describe('TaskwireOperations', () => {
 });
 
 describe('TaskwireOperations: cancelling a row', () => {
-  const NOTICE = 'The operation finished before the cancel reached the server.';
+  const NOTICE = 'The operation ended before it could be cancelled.';
 
   const cancelOf = (row: ReturnType<VueWrapper['find']>) =>
     row.findAll('button').filter((button) => button.text() === 'Cancel');

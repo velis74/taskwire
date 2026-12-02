@@ -108,11 +108,13 @@ the busy dialog of `taskwire/vuetify` offer Cancel by this predicate.
 A refusal resolves at once. After the 202 the promise waits for the operation's next state that
 decides it, which is as late as the operation's next progress call. A handle taken from
 `tw.register` reads its token from the 202 on, so it reads the terminal document that the register
-leaves out. A `failed` operation gives
-`'too_late'`, never `'cancelled'`; its error stays on `progress.error` and on the handle's promise.
-Any other error, such as a 500 or a transport failure, rejects.
+leaves out. A `failed` operation gives `'too_late'`, never `'cancelled'`; its error stays on
+`progress.error` and on the handle's promise. Any other error, such as a 500 or a transport
+failure, rejects.
 
 The shipped components show `'too_late'` as a notice with the operation's title, the text of
-`taskwire.cancel_too_late` (*The operation finished before the cancel reached the server.*) and a
-Dismiss button. The notice stays until the user dismisses it, also after the operation has left the
-register; the busy dialog stays open for it after the calls have ended.
+`taskwire.cancel_too_late` (*The operation ended before it could be cancelled.*) and a Dismiss
+button. The text holds for every `'too_late'`: a refused cancel, and an operation that ended `done`
+or `failed` or parked a result before it acted on an accepted one. The notice stays until the user
+dismisses it, also after the operation has left the register; the busy dialog stays open for it
+after the calls have ended.
