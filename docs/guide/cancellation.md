@@ -33,9 +33,9 @@ async with taskwire.operation(token, session=ns, raise_on_cancel=False) as repor
 on `set()` is sticky: it replaces the reporter's value for every later call. A `subtask()` or
 `split()` child without a value of its own takes its nearest ancestor's at each call, and the policy
 of the reporter whose call it is decides whether that call raises, also when the throttle skips the
-call's write: `sub.set(..., raise_on_cancel=False)` does not raise under a raising root. `cancelled` is the operation's flag on
-every reporter of the tree. `await reporter.was_aborted()` forces a store read and is available
-either way.
+call's write: `sub.set(..., raise_on_cancel=False)` does not raise under a raising root.
+`cancelled` is the operation's flag on every reporter of the tree. `await reporter.was_aborted()`
+forces a store read and is available either way.
 
 ## It is cooperative
 
