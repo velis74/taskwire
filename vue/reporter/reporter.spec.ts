@@ -786,6 +786,94 @@ describe('cancellation', () => {
     expect(cancelled).toBeInstanceOf(Error);
     expect(cancelled.name).toBe('OperationCancelled');
   });
+
+  /** Every set() commits, so a cancel is seen at the next call. */
+  function eager(store: RecordingStore, token: string, raiseOnCancel?: boolean): OperationOptions {
+    return {
+      ...options(store, token),
+      raiseOnCancel,
+      settings: { ...DEFAULT_SETTINGS, progressInterval: 0, pushDelay: 0 },
+    };
+  }
+
+  it("decides a child's call by the child's per-call false (TW-CANCEL-003)", async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+
+    await operation(eager(store, token, false), async (reporter) => {
+      const sub = reporter.subtask(0, 50);
+      const [first] = reporter.subtask(50, 100).split(1, 1);
+      await reporter.set({ raiseOnCancel: true });
+      store.requestCancel(key(token));
+
+      await sub.set({ percent: 10, raiseOnCancel: false });
+      await sub.flush();
+      await first.set({ percent: 10, raiseOnCancel: false });
+      await first.done();
+      expect(sub.cancelled, "a child sees the cancel its root's commit read").toBe(true);
+      expect(first.cancelled).toBe(true);
+
+      await expect(reporter.set({ percent: 60 })).rejects.toBeInstanceOf(OperationCancelled);
+    });
+  });
+
+  it("throws from a child's per-call true under a root that does not (TW-CANCEL-003)", async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+
+    await operation(eager(store, token, false), async (reporter) => {
+      const sub = reporter.subtask(0, 50);
+      store.requestCancel(key(token));
+      await expect(sub.set({ percent: 10, raiseOnCancel: true })).rejects.toBeInstanceOf(OperationCancelled);
+      await reporter.set({ percent: 20 });
+    });
+  });
+
+  it("resolves a child's missing policy from the nearest ancestor, then the settings (TW-CANCEL-003)", async () => {
+    const store = new RecordingStore();
+    let token = new_token();
+
+    await operation(eager(store, token, false), async (reporter) => {
+      const sub = reporter.subtask(0, 50);
+      const grandchild = sub.subtask(0, 100);
+      const [member] = reporter.subtask(50, 100).split(1, 1);
+      const nested = member.subtask(0, 100);
+      // The parent's policy set after its child exists reaches the child.
+      await sub.set({ raiseOnCancel: true });
+      expect(grandchild.raiseOnCancel).toBe(true);
+      expect(nested.raiseOnCancel).toBe(false);
+      store.requestCancel(key(token));
+
+      await member.set({ percent: 10 });
+      await nested.set({ percent: 10 });
+      await expect(grandchild.set({ percent: 20 })).rejects.toBeInstanceOf(OperationCancelled);
+    });
+
+    token = new_token();
+    await expect(
+      operation(eager(store, token), async (reporter) => {
+        const sub = reporter.subtask(0, 100);
+        store.requestCancel(key(token));
+        await sub.set({ percent: 10 });
+      }),
+    ).rejects.toBeInstanceOf(OperationCancelled);
+  });
+
+  it("throws from a throttled child's call once a sibling's commit saw the cancel (TW-CANCEL-002)", async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+    const clock = new Clock();
+
+    await operation({ ...options(store, token, clock), raiseOnCancel: true }, async (reporter) => {
+      const [quiet, loud] = reporter.split(1, 1);
+      store.requestCancel(key(token));
+      clock.advance(DEFAULT_SETTINGS.progressInterval);
+      await quiet.set({ percent: 10, raiseOnCancel: false });
+      expect(loud.cancelled).toBe(true);
+      await expect(loud.set({ percent: 10 })).rejects.toBeInstanceOf(OperationCancelled);
+      await quiet.set({ percent: 20, raiseOnCancel: false });
+    });
+  });
 });
 
 describe('failing loudly', () => {

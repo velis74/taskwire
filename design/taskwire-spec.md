@@ -948,8 +948,14 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   if raising is opt-in.
 - **TW-CANCEL-003** `raise_on_cancel` MUST be resolvable at three levels, most specific winning:
   the per-call keyword to `set()`, then `@action_configuration` (integration layer only), then
-  `settings.raise_on_cancel` (default `True`). Test:
-  `cancel_test.py::test_raise_on_cancel_precedence`.
+  `settings.raise_on_cancel` (default `True`). A `subtask()` or `split()` child without a value of
+  its own MUST resolve its nearest ancestor's value at each call before the settings. Whether a call
+  raises MUST be decided by the policy of the reporter whose call it is, not by the root's that
+  writes it, also for a call the throttle does not commit once an earlier commit has seen the
+  cancel. `cancelled` MUST be the operation's flag on every reporter of the tree. Tests:
+  `cancel_test.py::test_raise_on_cancel_precedence`, `cancel_test.py::test_child_per_call_false_does_not_raise`,
+  `cancel_test.py::test_child_without_a_policy_takes_the_nearest_ancestors`,
+  `cancel_test.py::test_throttled_child_call_raises_on_a_cancel_already_seen`.
 - **TW-CANCEL-004** `reporter.cancelled` MUST be the last known value, refreshed by every commit and
   free to poll. `await reporter.was_aborted()` MUST force a store read and MUST be available
   regardless of `raise_on_cancel`.
@@ -961,7 +967,6 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
 - **TW-CANCEL-007** Cancelling a token blocked on a dialog MUST push a cancellation sentinel onto the
   dialog reply list so the worker wakes immediately. Test:
   `cancel_test.py::test_cancel_wakes_dialog_blocked_worker`.
-- **TW-CANCEL-008** `raise_on_cancel` MUST be fixed for the life of the operation.
 - **TW-CANCEL-009** Cancellation is cooperative and cannot interrupt blocking code. taskwire MUST
   NOT revoke Celery tasks, send signals or kill threads.
 - **TW-CANCEL-010** An operation in `waiting_input` because it holds an **uncollected result** MUST

@@ -245,7 +245,8 @@ export class Reporter {
 
   private readonly clock: () => number;
 
-  private raiseOnCancelValue: boolean;
+  /** This reporter's own `raiseOnCancel`; `undefined` defers to the parent, then the settings (TW-CANCEL-003). */
+  private ownRaiseOnCancel: boolean | undefined;
 
   private lastCommit: number | null = null;
 
@@ -256,7 +257,10 @@ export class Reporter {
   private cancelledValue = false;
 
   /** A subtask's link to its parent. The child reports a local 0-100; the parent maps it (TW-NEST-001). */
-  private readonly notifyParent: ((local: number | null, force: boolean) => Promise<void>) | null;
+  private readonly notifyParent: ((local: number | null, force: boolean, origin: Reporter) => Promise<void>) | null;
+
+  /** The reporter that handed this one out through `subtask()` or `split()`; `null` on the root. */
+  private readonly parent: Reporter | null;
 
   /**
    * TW-NEST-004 / TW-INV-010: the position of each reported `subtask()` child in this reporter's
@@ -288,7 +292,8 @@ export class Reporter {
     clock?: () => number;
     settings?: ReporterSettings;
     raiseOnCancel?: boolean;
-    notifyParent?: (local: number | null, force: boolean) => Promise<void>;
+    notifyParent?: (local: number | null, force: boolean, origin: Reporter) => Promise<void>;
+    parent?: Reporter;
     /** The operation of a tracked call: its terminal state inside the push delay is not published (TW-THR-008). */
     call?: boolean;
   }) {
@@ -299,8 +304,9 @@ export class Reporter {
     this.progress = options.progress;
     this.clock = options.clock ?? defaultClock;
     this.settings = options.settings ?? DEFAULT_SETTINGS;
-    this.raiseOnCancelValue = options.raiseOnCancel ?? this.settings.raiseOnCancel;
+    this.ownRaiseOnCancel = options.raiseOnCancel;
     this.notifyParent = options.notifyParent ?? null;
+    this.parent = options.parent ?? null;
     this.call = options.call ?? false;
   }
 
@@ -309,21 +315,25 @@ export class Reporter {
     return this.revValue;
   }
 
-  /** TW-CANCEL-008: fixed for the life of the operation once `set()` has been given one. */
+  /**
+   * TW-CANCEL-003: this reporter's policy, resolved at each read: its own value (the last one
+   * `set()` was given), else the nearest ancestor's, else `settings.raiseOnCancel`.
+   */
   get raiseOnCancel(): boolean {
-    return this.raiseOnCancelValue;
+    return this.ownRaiseOnCancel ?? this.parent?.raiseOnCancel ?? this.settings.raiseOnCancel;
   }
 
-  /** TW-CANCEL-004: the last known value, refreshed by every commit; no store read. */
+  /** TW-CANCEL-004: the last known value, refreshed by every commit of the operation; no store read. */
   get cancelled(): boolean {
-    return this.cancelledValue;
+    return this.root().cancelledValue;
   }
 
   /** Force a store read. Available regardless of `raiseOnCancel` (TW-CANCEL-004). */
   async wasAborted(): Promise<boolean> {
     if (this.store === null) return false;
-    this.cancelledValue = await this.store.isCancelled(this.key);
-    return this.cancelledValue;
+    const root = this.root();
+    root.cancelledValue = await this.store.isCancelled(this.key);
+    return root.cancelledValue;
   }
 
   // -------------------------------------------------------------- the one mutator
@@ -346,7 +356,7 @@ export class Reporter {
     if (label !== undefined) this.progress.label = label;
     if (icon !== undefined) this.progress.icon = icon;
     if (data !== undefined) this.progress.data = data;
-    if (raiseOnCancel !== undefined) this.raiseOnCancelValue = raiseOnCancel;
+    if (raiseOnCancel !== undefined) this.ownRaiseOnCancel = raiseOnCancel;
 
     await this.propagate(false);
   }
@@ -369,7 +379,7 @@ export class Reporter {
    */
   async done(): Promise<void> {
     if (this.notifyParent !== null) {
-      await this.notifyParent(100, true);
+      await this.notifyParent(100, true, this);
       return;
     }
     await this.writeTerminal('done');
@@ -476,7 +486,7 @@ export class Reporter {
     // TW-DLG-012: a withdrawal throws instead of returning; the sentinel is what wakes this wait
     // (TW-CANCEL-007).
     if (reply.button === CANCELLED_BUTTON) {
-      this.cancelledValue = true;
+      this.root().cancelledValue = true;
       throw new OperationCancelled(`taskwire: operation ${this.token} was cancelled while asking ${request.dialogId}`);
     }
 
@@ -506,13 +516,13 @@ export class Reporter {
     const childKey = ++this.childSeq;
     const width = end - start;
 
-    return this.child(async (local, force) => {
+    return this.child(async (local, force, origin) => {
       // TW-NEST-011: an indeterminate child keeps its last position.
       if (local !== null) {
         // Rewrites this one entry (TW-NEST-004), never past `end` (TW-NEST-012).
         this.positions.set(childKey, start + (width * Math.max(0, Math.min(100, local))) / 100);
       }
-      await this.propagate(force);
+      await this.propagate(force, origin);
     });
   }
 
@@ -532,19 +542,19 @@ export class Reporter {
     return weights.map((weight, memberKey) => {
       const share = (100 * weight) / total;
       group.set(memberKey, 0);
-      return this.child(async (local, force) => {
+      return this.child(async (local, force, origin) => {
         // TW-NEST-011: an indeterminate member keeps its last contribution.
         if (local !== null) {
           // Rewrites this one entry (TW-NEST-004), never above `share` (TW-NEST-012).
           group.set(memberKey, (share * Math.max(0, Math.min(100, local))) / 100);
         }
-        await this.propagate(force);
+        await this.propagate(force, origin);
       });
     });
   }
 
   /** A reporter sharing this one's document, reporting its local percent through `notify`. */
-  private child(notify: (local: number | null, force: boolean) => Promise<void>): Reporter {
+  private child(notify: (local: number | null, force: boolean, origin: Reporter) => Promise<void>): Reporter {
     return new Reporter({
       key: this.key,
       ns: this.ns,
@@ -553,9 +563,14 @@ export class Reporter {
       progress: this.progress,
       clock: this.clock,
       settings: this.settings,
-      raiseOnCancel: this.raiseOnCancelValue,
       notifyParent: notify,
+      parent: this,
     });
+  }
+
+  /** The reporter at the top of this one's tree, which holds the operation's cancel flag. */
+  private root(): Reporter {
+    return this.parent === null ? this : this.parent.root();
   }
 
   /** Whether this reporter has handed out any range (TW-NEST-010). */
@@ -582,12 +597,14 @@ export class Reporter {
 
   /**
    * Push this reporter's local percent one level up, or commit it if this is the root. `force`
-   * propagates to the root, so a subtask's `flush()` commits unthrottled (TW-THR-004).
+   * propagates to the root, so a subtask's `flush()` commits unthrottled (TW-THR-004). `origin` is
+   * the reporter whose call started the propagation; its policy decides whether the commit throws
+   * (TW-CANCEL-003).
    */
-  private async propagate(force: boolean): Promise<void> {
+  private async propagate(force: boolean, origin: Reporter = this): Promise<void> {
     const local = this.localPercent();
     if (this.notifyParent !== null) {
-      await this.notifyParent(local, force);
+      await this.notifyParent(local, force, origin);
       return;
     }
 
@@ -603,10 +620,10 @@ export class Reporter {
     }
 
     if (force) {
-      await this.commit();
+      await this.commit(undefined, undefined, origin);
       return;
     }
-    await this.tick();
+    await this.tick(origin);
   }
 
   // -------------------------------------------------------------- internals
@@ -628,7 +645,7 @@ export class Reporter {
   }
 
   /** The inline throttle (TW-THR-002) and the once-per-interval yield (TW-THR-003). */
-  private async tick(): Promise<void> {
+  private async tick(origin: Reporter): Promise<void> {
     const now = this.clock();
     const interval = this.settings.progressInterval;
 
@@ -639,26 +656,30 @@ export class Reporter {
     }
 
     if (this.lastCommit === null || now - this.lastCommit >= interval) {
-      await this.commit();
+      await this.commit(undefined, undefined, origin);
+    } else {
+      // TW-CANCEL-002: a throttled call throws on a cancel an earlier commit already saw.
+      this.raiseIfCancelled(origin);
     }
   }
 
   /**
    * TW-CANCEL-002: once cancel is requested the next progress call throws `OperationCancelled`,
-   * except while writing a terminal state or with `raiseOnCancel` off.
+   * except while writing a terminal state or when `origin`, the reporter whose call it is, resolves
+   * `raiseOnCancel` to false.
    */
-  private raiseIfCancelled(writingState?: ProgressState): void {
+  private raiseIfCancelled(origin: Reporter, writingState?: ProgressState): void {
     if (!this.cancelledValue) return;
     if (writingState !== undefined) return;
-    if (!this.raiseOnCancelValue) return;
+    if (!origin.raiseOnCancel) return;
     throw new OperationCancelled(`taskwire: operation ${this.token} was cancelled`);
   }
 
   /**
    * Write, then publish (TW-CORE-001, TW-INV-001): no push carries a state a later read contradicts
-   * (TW-CORE-005).
+   * (TW-CORE-005). `origin`'s policy decides whether a seen cancel throws; default this reporter.
    */
-  private async commit(state?: ProgressState, ttl?: number): Promise<number> {
+  private async commit(state?: ProgressState, ttl?: number, origin: Reporter = this): Promise<number> {
     if (state !== undefined) this.progress.state = state;
     this.progress.updatedAt = nowIso();
 
@@ -669,7 +690,8 @@ export class Reporter {
     const written = await this.store.commit(this.key, this.progress, ttl ?? this.settings.activeTtl);
     this.revValue = written.rev;
     this.lastCommit = this.clock();
-    this.cancelledValue = written.cancelled;
+    const root = this.root();
+    root.cancelledValue = written.cancelled;
 
     const envelope: Envelope = {
       v: WIRE_VERSION,
@@ -679,7 +701,7 @@ export class Reporter {
       body: serializeProgress(this.progress) as WireObject,
     };
     await this.publish(envelope);
-    this.raiseIfCancelled(state);
+    root.raiseIfCancelled(origin, state);
     return this.revValue;
   }
 

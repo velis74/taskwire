@@ -137,6 +137,109 @@ async def test_raise_on_cancel_precedence():
 
 
 @pytest.mark.usefixtures("_unthrottled", "_raising_default")
+async def test_child_per_call_false_does_not_raise():
+    """TW-CANCEL-003: a `subtask()` / `split()` child's per-call `raise_on_cancel=False` decides its
+    own call, although the write is the root's; the root's own next call still raises."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session=NS, result_kind="k", store=store, raise_on_cancel=False) as reporter:
+        sub = reporter.subtask(0, 50)
+        first, _second = reporter.subtask(50, 100).split(1, 1)
+        await reporter.set(raise_on_cancel=True)
+        await store.request_cancel(make_key(NS, token))
+
+        await sub.set(percent=10, raise_on_cancel=False)  # must not raise
+        await sub.flush()
+        await first.set(percent=10, raise_on_cancel=False)
+        await first.done()
+        assert sub.cancelled is True, "a child sees the cancel its root's commit read"
+        assert first.cancelled is True
+
+        with pytest.raises(OperationCancelled):
+            await reporter.set(percent=60)
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_child_per_call_true_raises_under_a_root_that_does_not():
+    """TW-CANCEL-003: a child's per-call `raise_on_cancel=True` raises under a root configured
+    `False`; the root's own call does not."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session=NS, result_kind="k", store=store, raise_on_cancel=False) as reporter:
+        sub = reporter.subtask(0, 50)
+        await store.request_cancel(make_key(NS, token))
+        with pytest.raises(OperationCancelled):
+            await sub.set(percent=10, raise_on_cancel=True)
+        await reporter.set(percent=20)  # must not raise
+
+
+@pytest.mark.usefixtures("_unthrottled", "_raising_default")
+async def test_child_without_a_policy_takes_the_nearest_ancestors():
+    """TW-CANCEL-003: a child with no value of its own resolves its parent's at each call, then the
+    parent's ancestors', then `settings.raise_on_cancel`."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session=NS, result_kind="k", store=store, raise_on_cancel=False) as reporter:
+        sub = reporter.subtask(0, 50)
+        grandchild = sub.subtask(0, 100)
+        member, _other = reporter.subtask(50, 100).split(1, 1)
+        nested = member.subtask(0, 100)
+        # The parent's policy set after its child exists reaches the child.
+        await sub.set(raise_on_cancel=True)
+        await store.request_cancel(make_key(NS, token))
+
+        await member.set(percent=10)  # the root's False
+        await nested.set(percent=10)  # the root's False, through `member`
+        with pytest.raises(OperationCancelled):
+            await grandchild.set(percent=20)  # `sub`'s True
+
+    token = new_token()
+    async with operation(token, session=NS, result_kind="k", store=store) as reporter:
+        sub = reporter.subtask(0, 100)
+        await store.request_cancel(make_key(NS, token))
+        with pytest.raises(OperationCancelled):
+            await sub.set(percent=10)  # nothing set anywhere: `settings.raise_on_cancel`
+
+
+@pytest.mark.usefixtures("_unthrottled", "_raising_default")
+async def test_child_policy_holds_through_the_sync_wrapper():
+    """TW-CANCEL-003 through TW-API-003: `child.sync.set(raise_on_cancel=False)` from a worker thread
+    does not raise after a cancel."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session=NS, result_kind="k", store=store) as reporter:
+        sub = reporter.subtask(0, 100)
+        await store.request_cancel(make_key(NS, token))
+        await asyncio.to_thread(lambda: sub.sync.set(percent=10, raise_on_cancel=False))
+        assert sub.cancelled is True
+        with pytest.raises(OperationCancelled):
+            await asyncio.to_thread(lambda: sub.sync.set(percent=20, raise_on_cancel=True))
+
+
+@pytest.mark.usefixtures("_raising_default")
+async def test_throttled_child_call_raises_on_a_cancel_already_seen():
+    """TW-CANCEL-002 / TW-CANCEL-003: a raising child's call inside the throttle interval raises once
+    a sibling's commit, made under `raise_on_cancel=False`, has seen the cancel."""
+    previous = settings.progress_interval
+    settings.progress_interval = 0.1
+    now = [0.0]
+    store = MemoryStore()
+    token = new_token()
+    try:
+        async with operation(token, session=NS, result_kind="k", store=store, clock=lambda: now[0]) as reporter:
+            quiet, loud = reporter.split(1, 1)
+            await store.request_cancel(make_key(NS, token))
+            now[0] += 1.0
+            await quiet.set(percent=10, raise_on_cancel=False)  # commits and sees the cancel
+            assert loud.cancelled is True
+            with pytest.raises(OperationCancelled):
+                await loud.set(percent=10)  # throttled: no commit of its own
+            await quiet.set(percent=20, raise_on_cancel=False)  # throttled, must not raise
+    finally:
+        settings.progress_interval = previous
+
+
+@pytest.mark.usefixtures("_unthrottled", "_raising_default")
 async def test_cancel_wakes_dialog_blocked_worker():
     """TW-CANCEL-007: a cancel wakes a worker blocked in `ask()`, which raises `OperationCancelled`.
 

@@ -139,8 +139,10 @@ subtask, when the operation declared no `result_kind`, and when a result is alre
 beyond `settings.max_data_bytes` raises `ValueError` naming the encoded size; nothing is truncated,
 and the same cap applies to dialog `params` and to a `Result`.
 
-`raise_on_cancel` on `set()` is sticky: it replaces the reporter's value for every later call,
-and a subtask made after it inherits it. It falls back to `settings.raise_on_cancel`.
+`raise_on_cancel` on `set()` is sticky: it replaces the reporter's value for every later call. A
+`subtask()` or `split()` child without a value takes its nearest ancestor's at each call, then
+`settings.raise_on_cancel`; the policy of the reporter whose call makes the write decides whether
+that call raises.
 
 `taskwire.progress` is a proxy to the reporter bound in the current context, and `taskwire.ask` is
 its `ask()`; with nothing bound, every method is a no-op. `current_reporter()` returns the bound
