@@ -40,23 +40,39 @@ all, and a read sees every write. `push_delay = 0` publishes every write at once
 
 ## Subtasks
 
-`subtask(start, end)` returns a reporter covering that sub-range, with the same API. The child does
-not know its range: it reports a local 0–100 and the parent maps it:
+`subtask(start, end)` returns a reporter for a sequential step, with the same API. The child does not
+know its range: it reports a local 0–100, and the parent places itself at the matching point of
+`[start, end]`:
 
 ```python
 async with taskwire.operation(token, session=ns) as reporter:
     with reporter.subtask(0, 30) as loading:
         await load(loading)        # `loading.set(percent=100)` moves the bar to 30
     with reporter.subtask(30, 100) as writing:
-        await write(writing)
+        await write(writing)       # `writing.set(percent=40)` moves the bar to 58
 ```
 
-Mapping composes recursively. `r.subtask(10, 25).subtask(50, 100)` covers 17.5–25 of `r`, because
-each level maps only its own child.
+A subtask's range is its position in the parent, so a step continues from where the parent already is:
+
+```python
+await reporter.set(percent=50)
+step = reporter.subtask(50, 90)
+await step.set(percent=100)        # the bar is at 90
+```
+
+A reporter's own percent is the largest of its last `set(percent=...)`, the position of each subtask and
+the sum of each `split()` group. Once `subtask(0, 50)` is done, `subtask(50, 100)` at 40 puts the
+reporter at 70.
+
+Mapping composes recursively. `r.subtask(10, 25).subtask(50, 100)` at 100 puts `r` at 25, and at 0 at
+17.5, because each level maps only its own child.
 
 ## Concurrent branches need their own reporter
 
-`split(*weights)` partitions a range in proportion:
+`split(*weights)` returns one reporter per weight for work that runs in parallel. The children divide
+the reporter's whole 0–100 range in proportion to the weights, and the reporter's percent is the sum of
+what each child has done of its share: four equal branches at 40, 20, 100 and 80 put it at
+10 + 5 + 25 + 20 = 60, in whatever order they report.
 
 ```python
 # WRONG - one ambient binding shared across a gather; the branches overwrite each other
@@ -68,13 +84,20 @@ a, b, c = reporter.split(1, 1, 1)
 await asyncio.gather(load_a(a), load_b(b), load_c(c))
 ```
 
-The parent keeps a contribution map with one entry per child, so the bar is the sum of the
-children's contributions in whatever order they report.
+To run a parallel group in part of a range, split a subtask:
 
-A child reporting `percent=None` freezes its contribution at its last value.
+```python
+a, b, c, d = reporter.subtask(50, 90).split(1, 1, 1, 1)   # together they move the bar from 50 to 90
+```
 
-`sub.done()` fills that child's range and does not end the operation; only the root's terminal
-transition does, which `operation()` writes on exit.
+Concurrent `subtask()` children are not summed: the reporter takes the largest of their positions.
+Parallel work uses `split()`.
+
+A child reporting `percent=None` freezes its value at the last one it reported.
+
+`sub.done()` completes that child — a subtask moves its parent to `end`, a `split()` branch adds its
+full share — and does not end the operation; only the root's terminal transition does, which
+`operation()` writes on exit.
 
 ## The ambient reporter (Python only)
 

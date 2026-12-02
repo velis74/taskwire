@@ -929,7 +929,7 @@ describe('the Reporter port', () => {
 
 // ============================================================ nesting (TW-NEST-*)
 //
-// TW-NEST-004: a per-child contribution map; each commit rewrites one entry.
+// TW-NEST-004: one entry per child; each commit rewrites one entry.
 
 describe('nesting', () => {
   /** Commit on every set(), so the document is deterministic. */
@@ -962,20 +962,22 @@ describe('nesting', () => {
   });
 
   it('composes recursively, so a child covers a slice of a slice (TW-NEST-002)', async () => {
-    // `r.subtask(10, 25).subtask(50, 100)` covers 17.5-25 of `r`: 7.5 of the root's hundred. The
-    // 10-17.5 slice is the parent's unreported lower half.
+    // Sequential subtasks of `r.subtask(10, 25)` place `r` inside 10-25.
     const store = new RecordingStore();
     const token = new_token();
     await operation(nested(store, token), async (reporter) => {
       const middle = reporter.subtask(10, 25);
       const lower = middle.subtask(0, 50);
-      const inner = middle.subtask(50, 100);
-
-      await inner.set({ percent: 100 });
-      expect(await percentOf(store, token)).toBeCloseTo(7.5, 6);
 
       await lower.set({ percent: 100 });
-      expect(await percentOf(store, token)).toBeCloseTo(15, 6);
+      expect(await percentOf(store, token)).toBeCloseTo(17.5, 6);
+
+      const inner = middle.subtask(50, 100);
+      await inner.set({ percent: 40 });
+      expect(await percentOf(store, token)).toBeCloseTo(20.5, 6);
+
+      await inner.set({ percent: 100 });
+      expect(await percentOf(store, token)).toBeCloseTo(25, 6);
     });
   });
 
@@ -1104,6 +1106,157 @@ describe('nesting', () => {
       const [a, b, c] = reporter.split(1, 1, 1);
       await Promise.all([branch(a, 3), branch(b, 7), branch(c, 5)]);
       expect(await percentOf(store, token)).toBeCloseTo(100, 6);
+    });
+  });
+
+  it('lands a subtask after its own percent on the subtask end (TW-NEST-002)', async () => {
+    // `set(50)` then `subtask(50, 90)` moves the root from 50 to 90 as the subtask runs.
+    const store = new RecordingStore();
+    const token = new_token();
+    await operation(nested(store, token), async (reporter) => {
+      await reporter.set({ percent: 50 });
+      const step = reporter.subtask(50, 90);
+
+      await step.set({ percent: 0 });
+      expect(await percentOf(store, token)).toBeCloseTo(50, 6);
+      await step.set({ percent: 50 });
+      expect(await percentOf(store, token)).toBeCloseTo(70, 6);
+      await step.set({ percent: 100 });
+      expect(await percentOf(store, token)).toBeCloseTo(90, 6);
+    });
+  });
+
+  it('continues sequential subtasks from the previous end (TW-NEST-002, TW-NEST-008)', async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+    await operation(nested(store, token), async (reporter) => {
+      await reporter.subtask(0, 50).done();
+      expect(await percentOf(store, token)).toBeCloseTo(50, 6);
+
+      const second = reporter.subtask(50, 100);
+      await second.set({ percent: 40 });
+      expect(await percentOf(store, token)).toBeCloseTo(70, 6);
+    });
+  });
+
+  it('composes nested subtask positions (TW-NEST-002)', async () => {
+    // `r.subtask(10, 25).subtask(50, 100)` at 0 puts `r` at 17.5, at 100 at 25.
+    const store = new RecordingStore();
+    const token = new_token();
+    await operation(nested(store, token), async (reporter) => {
+      const inner = reporter.subtask(10, 25).subtask(50, 100);
+
+      await inner.set({ percent: 0 });
+      expect(await percentOf(store, token)).toBeCloseTo(17.5, 6);
+      await inner.set({ percent: 100 });
+      expect(await percentOf(store, token)).toBeCloseTo(25, 6);
+    });
+  });
+
+  it('sums partial contributions of a split group (TW-NEST-003, TW-NEST-006)', async () => {
+    // Four equal children at 40, 20, 100 and 80: 10 + 5 + 25 + 20.
+    const store = new RecordingStore();
+    const token = new_token();
+    await operation(nested(store, token), async (reporter) => {
+      const [first, second, third, fourth] = reporter.split(1, 1, 1, 1);
+      await first.set({ percent: 40 });
+      await second.set({ percent: 20 });
+      await third.set({ percent: 100 });
+      await fourth.set({ percent: 80 });
+      expect(await percentOf(store, token)).toBeCloseTo(60, 6);
+    });
+  });
+
+  it('places a split group inside a positioned subtask (TW-NEST-002, TW-NEST-003)', async () => {
+    // `r.subtask(50, 90).split(1, 1)` with both halves at 50 puts `r` at 70.
+    const store = new RecordingStore();
+    const token = new_token();
+    await operation(nested(store, token), async (reporter) => {
+      const [left, right] = reporter.subtask(50, 90).split(1, 1);
+
+      await left.set({ percent: 50 });
+      expect(await percentOf(store, token)).toBeCloseTo(60, 6);
+      await right.set({ percent: 50 });
+      expect(await percentOf(store, token)).toBeCloseTo(70, 6);
+      await left.done();
+      await right.done();
+      expect(await percentOf(store, token)).toBeCloseTo(90, 6);
+    });
+  });
+
+  it('reaches 100 with concurrent split siblings only when all finish (TW-NEST-006, TW-NEST-007)', async () => {
+    // Siblings under Promise.all, the last finishing first, never pin the bar at 100.
+    const store = new RecordingStore();
+    const token = new_token();
+    let finalStepsStarted = 0;
+    const seen: (number | null | undefined)[] = [];
+
+    async function branch(own: Reporter, steps: number): Promise<void> {
+      for (let step = 0; step < steps; step += 1) {
+        if (step === steps - 1) finalStepsStarted += 1;
+        await own.set({ percent: (100 * (step + 1)) / steps });
+        const current = await percentOf(store, token);
+        seen.push(current);
+        if (finalStepsStarted < 4) {
+          expect(current).not.toBeNull();
+          expect(current as number).toBeLessThan(100 - 1e-9);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    }
+
+    await operation(nested(store, token), async (reporter) => {
+      const [first, second, third, fourth] = reporter.split(1, 1, 1, 1);
+      await Promise.all([branch(first, 7), branch(second, 5), branch(third, 3), branch(fourth, 1)]);
+      expect(await percentOf(store, token)).toBeCloseTo(100, 6);
+    });
+    expect(seen.length).toBeGreaterThan(0);
+  });
+
+  it('freezes the position of a positioned child that goes indeterminate (TW-NEST-011)', async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+    await operation(nested(store, token), async (reporter) => {
+      const step = reporter.subtask(20, 60);
+      await step.set({ percent: 50 });
+      expect(await percentOf(store, token)).toBeCloseTo(40, 6);
+
+      await step.set({ percent: null });
+      expect(await percentOf(store, token)).toBeCloseTo(40, 6);
+
+      await step.done();
+      expect(await percentOf(store, token)).toBeCloseTo(60, 6);
+    });
+  });
+
+  it('lets its own percent above its children win (TW-NEST-005)', async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+    await operation(nested(store, token), async (reporter) => {
+      await reporter.subtask(0, 50).done();
+      expect(await percentOf(store, token)).toBeCloseTo(50, 6);
+
+      await reporter.set({ percent: 80 });
+      expect(await percentOf(store, token)).toBeCloseTo(80, 6);
+
+      await reporter.subtask(50, 75).done();
+      expect(await percentOf(store, token)).toBeCloseTo(80, 6);
+
+      const [left] = reporter.split(1, 1);
+      await left.done();
+      expect(await percentOf(store, token)).toBeCloseTo(80, 6);
+    });
+  });
+
+  it('combines concurrent positioned subtasks by max (TW-NEST-005)', async () => {
+    // Concurrent `subtask()` children do not add; the furthest position wins.
+    const store = new RecordingStore();
+    const token = new_token();
+    await operation(nested(store, token), async (reporter) => {
+      const a = reporter.subtask(0, 100);
+      const b = reporter.subtask(0, 100);
+      await Promise.all([a.set({ percent: 30 }), b.set({ percent: 60 })]);
+      expect(await percentOf(store, token)).toBeCloseTo(60, 6);
     });
   });
 

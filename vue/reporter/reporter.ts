@@ -223,7 +223,8 @@ function expandButtons(buttons: Array<string | Button>): Button[] {
 /**
  * What an operation writes its commentary through.
  *
- * One reporter per operation; `subtask()` and `split()` hand out sub-ranges of it. The reporter never
+ * One reporter per operation; `subtask()` hands out a sequential step in its range and `split()` a
+ * group of parallel children whose contributions add up. The reporter never
  * touches a transport (TW-CORE-003): it writes to the store and calls `store.publish()`.
  */
 export class Reporter {
@@ -257,8 +258,17 @@ export class Reporter {
   /** A subtask's link to its parent. The child reports a local 0-100; the parent maps it (TW-NEST-001). */
   private readonly notifyParent: ((local: number | null, force: boolean) => Promise<void>) | null;
 
-  /** TW-NEST-004 / TW-INV-010: one entry per child handed out; each commit rewrites one entry. */
-  private readonly contribution = new Map<number, number>();
+  /**
+   * TW-NEST-004 / TW-INV-010: the position of each `subtask()` child in this reporter's range,
+   * `start + width * local / 100`; each child commit rewrites its own entry.
+   */
+  private readonly positions = new Map<number, number>();
+
+  /**
+   * TW-NEST-004 / TW-INV-010: one map per `split()` group, holding each member's contribution
+   * `share * local / 100`; each member commit rewrites its own entry.
+   */
+  private readonly groups: Array<Map<number, number>> = [];
 
   private childSeq = 0;
 
@@ -353,8 +363,9 @@ export class Reporter {
   // -------------------------------------------------------------- terminal writes
 
   /**
-   * A clean finish: writes `done` (TW-PROG-011). A subtask's `done()` reports a local 100 and leaves
-   * the operation state alone (TW-NEST-008).
+   * A clean finish: writes `done` (TW-PROG-011). A child's `done()` reports a local 100, which puts
+   * a `subtask()` child at its `end` and a `split()` member at its full share, and leaves the
+   * operation state alone (TW-NEST-008).
    */
   async done(): Promise<void> {
     if (this.notifyParent !== null) {
@@ -485,25 +496,56 @@ export class Reporter {
   }
 
   /**
-   * A child reporter owning `[start, end]` of this one's range. The child reports a local 0-100 and
-   * never learns its width (TW-NEST-001).
+   * A sequential step owning `[start, end]` of this reporter's range (TW-NEST-001). The child reports
+   * a local 0-100 and never learns its range; a local `L` places this reporter at
+   * `start + (end - start) * L / 100`, and the child's `done()` at `end` (TW-NEST-002, TW-NEST-008).
+   * A child that has not reported yet sits at `start`. Concurrent work goes through `split()`:
+   * concurrent `subtask()` children combine by max (TW-NEST-005).
    */
   subtask(start: number, end: number): Reporter {
     const childKey = ++this.childSeq;
     const width = end - start;
-    this.contribution.set(childKey, 0);
+    this.positions.set(childKey, start);
 
-    const notify = async (local: number | null, force: boolean): Promise<void> => {
-      if (local === null) {
-        // TW-NEST-011: an indeterminate child keeps its last known contribution.
-        await this.propagate(force);
-        return;
+    return this.child(async (local, force) => {
+      // TW-NEST-011: an indeterminate child keeps its last position.
+      if (local !== null) {
+        // Rewrites this one entry (TW-NEST-004), never past `end` (TW-NEST-012).
+        this.positions.set(childKey, start + (width * Math.max(0, Math.min(100, local))) / 100);
       }
-      // Rewrites this one entry (TW-NEST-004), capped at `width` (TW-NEST-012).
-      this.contribution.set(childKey, (width * Math.max(0, Math.min(100, local))) / 100);
       await this.propagate(force);
-    };
+    });
+  }
 
+  /**
+   * A summing group for parallel work (TW-NEST-003): one child per weight, together covering this
+   * reporter's whole 0-100 range in proportion to the weights. A child at local `L` contributes
+   * `share * L / 100`, and the group's value is the sum of its children's contributions, whatever
+   * order they report or finish in (TW-NEST-006, TW-NEST-007). `r.subtask(50, 90).split(...)` places
+   * a group in part of a range. The weights are relative; a non-positive total throws.
+   */
+  split(...weights: number[]): Reporter[] {
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    if (total <= 0) throw new RangeError('taskwire: split() needs at least one positive weight');
+
+    const group = new Map<number, number>();
+    this.groups.push(group);
+    return weights.map((weight, memberKey) => {
+      const share = (100 * weight) / total;
+      group.set(memberKey, 0);
+      return this.child(async (local, force) => {
+        // TW-NEST-011: an indeterminate member keeps its last contribution.
+        if (local !== null) {
+          // Rewrites this one entry (TW-NEST-004), never above `share` (TW-NEST-012).
+          group.set(memberKey, (share * Math.max(0, Math.min(100, local))) / 100);
+        }
+        await this.propagate(force);
+      });
+    });
+  }
+
+  /** A reporter sharing this one's document, reporting its local percent through `notify`. */
+  private child(notify: (local: number | null, force: boolean) => Promise<void>): Reporter {
     return new Reporter({
       key: this.key,
       ns: this.ns,
@@ -517,36 +559,26 @@ export class Reporter {
     });
   }
 
-  /**
-   * One `subtask()` per weight, dividing this reporter's range in proportion. The weights are
-   * relative and need not add up to anything; a non-positive total throws.
-   */
-  split(...weights: number[]): Reporter[] {
-    const total = weights.reduce((sum, weight) => sum + weight, 0);
-    if (total <= 0) throw new RangeError('taskwire: split() needs at least one positive weight');
-
-    const children: Reporter[] = [];
-    let cursor = 0;
-    for (const weight of weights) {
-      const span = (100 * weight) / total;
-      children.push(this.subtask(cursor, cursor + span));
-      cursor += span;
-    }
-    return children;
+  /** Whether this reporter has handed out any range (TW-NEST-010). */
+  private get hasChildren(): boolean {
+    return this.positions.size > 0 || this.groups.length > 0;
   }
 
   /**
    * This reporter's own progress as a 0-100, or null.
    *
-   * TW-NEST-005: its own value when childless, the contribution sum when it has children, and the
-   * larger of the two when it has both.
+   * TW-NEST-005: the largest of its last `set(percent=...)` value, the position of each `subtask()`
+   * child and the sum of each `split()` group; null when it has neither a value nor children.
    */
   private localPercent(): number | null {
-    if (this.contribution.size === 0) return this.ownPercent;
-    let total = 0;
-    for (const value of this.contribution.values()) total += value;
-    if (this.ownPercent === null) return total;
-    return Math.max(this.ownPercent, total);
+    let local = this.ownPercent;
+    for (const position of this.positions.values()) local = local === null ? position : Math.max(local, position);
+    for (const group of this.groups) {
+      let sum = 0;
+      for (const contribution of group.values()) sum += contribution;
+      local = local === null ? sum : Math.max(local, sum);
+    }
+    return local;
   }
 
   /**
@@ -562,7 +594,7 @@ export class Reporter {
 
     if (local === null) {
       this.progress.percent = null;
-    } else if (this.contribution.size > 0) {
+    } else if (this.hasChildren) {
       // TW-NEST-010: monotonic clamp on the root's percent once ranges are handed out; a childless
       // root may go backwards (TW-PROG-002).
       this.highWater = this.highWater === null ? local : Math.max(this.highWater, local);

@@ -135,12 +135,15 @@ class Reporter:
         # (TW-NEST-001, TW-NEST-002).
         self._parent = parent
         self._notify_parent = notify_parent
-        # TW-NEST-004 / TW-INV-010: one contribution entry per child; each commit rewrites one entry.
-        self._contribution: dict[int, float] = {}
+        # TW-NEST-004 / TW-INV-010: one entry per child; each commit rewrites one entry.
+        # `subtask()` children: the position each one places this reporter at.
+        self._positions: dict[int, float] = {}
+        # `split()` groups: per group, the contribution of each child; a group's value is their sum.
+        self._groups: dict[int, dict[int, float]] = {}
         self._child_seq = 0
         self._own_percent: float | None = None
         self._high_water: float | None = None
-        # TW-NEST-007: the map is mutated under the parent's lock, so any interleaving of concurrent
+        # TW-NEST-007: entries are mutated under the parent's lock, so any interleaving of concurrent
         # siblings produces the same sum.
         self._children_lock = asyncio.Lock()
         self._ambient_token: Any = None
@@ -237,15 +240,19 @@ class Reporter:
 
     # ---------------------------------------------------------------- nesting
 
+    @property
+    def _has_children(self) -> bool:
+        return bool(self._positions or self._groups)
+
     def _local_percent(self) -> float | None:
-        """TW-NEST-005: own value when childless, the contribution sum when parented, the larger of
-        the two when both, so the value does not drop when the first child reports."""
-        if not self._contribution:
+        """TW-NEST-005: the largest of the own `set(percent=...)` value, each `subtask()` child's
+        position and each `split()` group's sum; the own value alone when childless."""
+        if not self._has_children:
             return self._own_percent
-        total = sum(self._contribution.values())
-        if self._own_percent is None:
-            return total
-        return max(self._own_percent, total)
+        candidates = [*self._positions.values(), *(sum(group.values()) for group in self._groups.values())]
+        if self._own_percent is not None:
+            candidates.append(self._own_percent)
+        return max(candidates)
 
     async def _propagate(self, *, force: bool = False) -> None:
         """Push this reporter's local percent one level up, or commit it if this is the root.
@@ -265,7 +272,7 @@ class Reporter:
         else:
             # TW-NEST-010: monotonic once ranges are handed out; a childless root may go backwards
             # (TW-PROG-002).
-            if self._contribution:
+            if self._has_children:
                 self._high_water = local if self._high_water is None else max(self._high_water, local)
                 self._progress.percent = self._high_water
             else:
@@ -276,27 +283,65 @@ class Reporter:
             await self._tick()
 
     def subtask(self, start: float, end: float) -> Reporter:
-        """A reporter covering `[start, end]` of this one's range (TW-NEST-001).
+        """A sequential step positioned at `[start, end]` of this reporter's range (TW-NEST-001).
 
-        The child has the same API and cannot learn its range: it reports a local 0-100 and this
-        reporter maps it. Ranges compose (TW-NEST-002): `r.subtask(10, 25).subtask(50, 100)` covers
-        17.5-25 of `r`.
+        The child has the same API and cannot learn its range: it reports a local 0-100 and places
+        this reporter at `start + (end - start) * local / 100`, at `end` once it is `done()`
+        (TW-NEST-008). Ranges compose (TW-NEST-002): `r.subtask(10, 25).subtask(50, 100)` places `r`
+        at 17.5 at a local 0 and at 25 at a local 100. Concurrent children combine by max; parallel
+        work goes through `split()`.
         """
         self._child_seq += 1
         child_key = self._child_seq
-        width = float(end) - float(start)
-        self._contribution[child_key] = 0.0
+        start = float(start)
+        width = float(end) - start
+        self._positions[child_key] = start
 
         async def notify(local: float | None, *, force: bool = False) -> None:
-            if local is None:
-                # TW-NEST-011: the child's contribution stays at its last known value.
-                await self._propagate(force=force)
-                return
-            async with self._children_lock:
-                # TW-NEST-004: only this entry; never above `width` (TW-NEST-012).
-                self._contribution[child_key] = width * max(0.0, min(100.0, local)) / 100.0
+            if local is not None:
+                async with self._children_lock:
+                    # TW-NEST-004: only this entry; never outside the range (TW-NEST-012).
+                    self._positions[child_key] = start + width * max(0.0, min(100.0, local)) / 100.0
+            # TW-NEST-011: a child reporting None keeps its entry at the last known value.
             await self._propagate(force=force)
 
+        return self._child(notify)
+
+    def split(self, *weights: float) -> tuple[Reporter, ...]:
+        """TW-NEST-003: a group of parallel children, one per weight, partitioning this reporter's
+        whole range in proportion.
+
+        Each child contributes its share times its local fraction; the group's value is the sum of
+        the contributions, so siblings finishing in any order add up (TW-NEST-006). A group placed
+        in part of a range: `r.subtask(50, 90).split(1, 1)`. Concurrent siblings must each be passed
+        their own reporter explicitly; the ambient binding must not be shared across a `gather`
+        (TW-NEST-014).
+        """
+        total = float(sum(weights))
+        if total <= 0:
+            raise ValueError("taskwire: split() needs at least one positive weight")
+        self._child_seq += 1
+        group: dict[int, float] = {}
+        self._groups[self._child_seq] = group
+        children: list[Reporter] = []
+        for index, weight in enumerate(weights):
+            share = 100.0 * float(weight) / total
+            group[index] = 0.0
+            children.append(self._child(self._group_notify(group, index, share)))
+        return tuple(children)
+
+    def _group_notify(self, group: dict[int, float], index: int, share: float) -> Callable[..., Any]:
+        async def notify(local: float | None, *, force: bool = False) -> None:
+            if local is not None:
+                async with self._children_lock:
+                    # TW-NEST-004: only this entry; never above the share (TW-NEST-012).
+                    group[index] = share * max(0.0, min(100.0, local)) / 100.0
+            # TW-NEST-011: a child reporting None keeps its contribution at the last known value.
+            await self._propagate(force=force)
+
+        return notify
+
+    def _child(self, notify: Callable[..., Any]) -> Reporter:
         return Reporter(
             key=self._key,
             ns=self._ns,
@@ -308,23 +353,6 @@ class Reporter:
             parent=self,
             notify_parent=notify,
         )
-
-    def split(self, *weights: float) -> tuple[Reporter, ...]:
-        """TW-NEST-003: one reporter per weight, partitioning this range in proportion.
-
-        Concurrent siblings must each be passed their own reporter explicitly; the ambient binding
-        must not be shared across a `gather` (TW-NEST-014).
-        """
-        total = float(sum(weights))
-        if total <= 0:
-            raise ValueError("taskwire: split() needs at least one positive weight")
-        children: list[Reporter] = []
-        cursor = 0.0
-        for weight in weights:
-            span = 100.0 * float(weight) / total
-            children.append(self.subtask(cursor, cursor + span))
-            cursor += span
-        return tuple(children)
 
     def __enter__(self) -> Reporter:
         """Bind the ambient reporter for the duration of the block (TW-AMB-004)."""

@@ -18,7 +18,7 @@ hero:
       link: /api/python
 features:
   - title: Nested progress
-    details: Nested subtasks whose percentages add up instead of overwriting each other, and commits coalesced to one per interval.
+    details: Sequential subtasks placed in their parent's range, parallel branches whose percentages add up instead of overwriting each other, and commits coalesced to one per interval.
   - title: Awaitable dialogs
     details: A worker asks the user a question mid-job and blocks until it is answered. The first answer wins across every open tab.
   - title: Sticky cooperative cancellation

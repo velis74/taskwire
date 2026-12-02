@@ -6,6 +6,19 @@ documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.7] - 2026-12-02
+
+### Fixed
+
+- `subtask(start, end)` is a sequential step placed in its parent's range: at local `L` it puts the parent at
+  `start + (end - start) * L / 100`, and at `end` once done (TW-NEST-002, TW-NEST-008). `set(percent=50)` followed by
+  `subtask(50, 90)` at 100 gives 90 instead of 50, and `r.subtask(10, 25).subtask(50, 100)` at 100 puts `r` at 25.
+  A reporter's percent is the largest of its own last `set()`, each subtask's position and each `split()` group's sum
+  (TW-NEST-005).
+- `split(*weights)` is the summing group for parallel work: its branches divide the reporter's whole range and their
+  shares add up (TW-NEST-003); four equal branches at 40, 20, 100 and 80 give 60. A parallel group in part of a range
+  is `r.subtask(50, 90).split(1, 1, 1, 1)`.
+
 ## [0.5.6] - 2026-12-02
 
 ### Fixed
