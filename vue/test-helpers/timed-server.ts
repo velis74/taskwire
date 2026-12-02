@@ -33,11 +33,11 @@ export function answerAt<T>(timing: Timing, value: T, reason: unknown = new Erro
 }
 
 /** An axios error with `response.status`, as the client reads one. */
-export function httpError(status: number, config: unknown = {}): Error {
+export function httpError(status: number, config: unknown = {}, data: unknown = null): Error {
   const error: any = new Error(`Request failed with status code ${status}`);
   error.isAxiosError = true;
   error.config = config;
-  error.response = { status, statusText: 'Error', data: null, headers: {}, config };
+  error.response = { status, statusText: 'Error', data, headers: {}, config };
   return error;
 }
 
@@ -75,6 +75,11 @@ export function openDialogWire(id: string): WireObject {
     state: 'open',
     created_at: STAMP,
   };
+}
+
+/** The `ApiErrorBody` of a refused write (TW-REST-015). */
+export function errorBody(code: string): WireObject {
+  return { detail: code.replace(/_/g, ' '), detail_code: `taskwire.${code}`, detail_params: {}, field_errors: {} };
 }
 
 /** A `Result` wire document. */
@@ -144,7 +149,7 @@ export class TimedServer {
       throw raised;
     }
     await answerAt(timing, null);
-    if (outcome.status >= 400) throw httpError(outcome.status, config);
+    if (outcome.status >= 400) throw httpError(outcome.status, config, outcome.data ?? null);
     return { status: outcome.status, statusText: 'OK', data: outcome.data, headers: {}, config };
   }
 
@@ -162,13 +167,26 @@ export class TimedServer {
   commit(token: string, state: string, over: WireObject = {}): void {
     const stored = this.mustGet(token);
     stored.rev += 1;
-    stored.progress = progressWire(state, { result_kind: stored.progress.result_kind, ...over });
+    stored.progress = progressWire(state, {
+      result_kind: stored.progress.result_kind,
+      // Written once when the operation opens, then fixed (TW-CANCEL-008).
+      ...(stored.progress.cancellable === undefined ? {} : { cancellable: stored.progress.cancellable }),
+      ...over,
+    });
     if (['done', 'failed', 'cancelled'].includes(state)) {
       stored.dialogs = stored.dialogs.map((dialog) =>
         dialog.state === 'open' ? { ...dialog, state: 'cancelled' } : dialog,
       );
     }
   }
+
+  /** Drop the document of `token`: a read answers `404`, as after its tombstone expired. */
+  remove(token: string): void {
+    this.operations.delete(token);
+  }
+
+  /** The cancels the server accepted with `202`, as `token`. */
+  readonly cancels: string[] = [];
 
   /** Put an open question on `token` and bump `rev`. */
   ask(token: string, id: string): void {
@@ -272,7 +290,15 @@ export class TimedServer {
           return { status: 204 };
         }
         if (action === 'cancel') {
+          // TW-CANCEL-010 and the tombstone: an ended operation refuses the cancel.
+          if (['done', 'failed', 'cancelled'].includes(String(stored.progress.state))) {
+            return { status: 409, data: errorBody('already_terminal') };
+          }
+          if (stored.progress.result !== undefined && stored.progress.result !== null) {
+            return { status: 409, data: errorBody('holds_an_uncollected_result') };
+          }
           stored.cancelRequested = true;
+          this.cancels.push(token);
           return { status: 202 };
         }
         // collect and dismiss: the release writes the terminal `done`.

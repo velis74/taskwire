@@ -1345,7 +1345,9 @@ describe('the write path (TW-REST-004)', () => {
 
     const handle = tw.track(token);
     await vi.advanceTimersByTimeAsync(BASE);
-    await handle.cancel();
+    // An accepted cancel resolves only on a terminal state; the order of the requests is what counts.
+    void handle.cancel().catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1);
     await handle.collect();
     await handle.dismiss();
 
@@ -1411,7 +1413,8 @@ describe('the write path (TW-REST-004)', () => {
     const handle = tw.track(token);
     await vi.advanceTimersByTimeAsync(BASE);
 
-    await expect(handle.cancel()).resolves.toBeUndefined();
+    // A refused cancel reaches the server after the work ended: too late, and no state moves.
+    await expect(handle.cancel()).resolves.toBe('too_late');
     // A refused cancel moves no state (TW-CANCEL-003).
     expect(handle.progress?.state).toBe('waiting_input');
     // The caller gets the value the winning release returned.
@@ -1516,7 +1519,8 @@ describe('the write path (TW-REST-004)', () => {
     // Nothing changes, so the ladder backs off ×1.5 per rung up to the ceiling.
     await vi.advanceTimersByTimeAsync(CEILING * 5);
 
-    await handle.cancel();
+    // Accepted, so it resolves only when the operation ends; the read after the write is what counts.
+    void handle.cancel().catch(() => undefined);
     await vi.advanceTimersByTimeAsync(1);
     const reads = server.polls(token).length;
 
@@ -1535,7 +1539,12 @@ describe('the write path (TW-REST-004)', () => {
     await vi.advanceTimersByTimeAsync(BASE);
     await vi.advanceTimersByTimeAsync(CEILING);
 
-    for (const write of [() => handle.cancel(), () => handle.collect(), () => handle.dismiss()]) {
+    // An accepted cancel resolves only on a terminal state, so the loop does not wait for it.
+    const cancel = async (): Promise<void> => {
+      void handle.cancel().catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    for (const write of [cancel, () => handle.collect(), () => handle.dismiss()]) {
       const reads = server.polls(token).length;
       await write();
       await vi.advanceTimersByTimeAsync(1);
@@ -1556,7 +1565,7 @@ describe('the write path (TW-REST-004)', () => {
     const reads = server.polls(token).length;
 
     await handle.dismiss();
-    await handle.cancel();
+    void handle.cancel().catch(() => undefined);
     await vi.advanceTimersByTimeAsync(CEILING);
     expect(server.polls(token)).toHaveLength(reads);
   });
@@ -1569,8 +1578,8 @@ describe('the members that never leave this client', () => {
     // No open question and no result: neither write is sent, and only the two POSTs below go out.
     await expect(handle.answer('ok')).resolves.toBeUndefined();
     await expect(handle.collect()).rejects.toThrow(/no uncollected result/);
-    // A write on an unknown token is a lost race, not a fault.
-    await expect(handle.cancel()).resolves.toBeUndefined();
+    // A write on an unknown token is a lost race, not a fault: the cancel came too late.
+    await expect(handle.cancel()).resolves.toBe('too_late');
     await expect(handle.dismiss()).resolves.toBeUndefined();
     expect(server.posts()).toEqual([
       `${DEFAULT_BASE_PATH}/${handle.token}/cancel`,

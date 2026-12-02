@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { canCancel } from '../../index';
 import { type DialogRequest, ERROR_NAMESPACE, type Progress } from '../../wire/wire';
 
 import { Operation, OperationFailed, type OperationHost } from './operation';
@@ -15,6 +16,7 @@ function progress(overrides: Partial<Progress> = {}): Progress {
     error: null,
     result: null,
     resultKind: 'report',
+    cancellable: true,
     originSession: 'acct-42',
     originConnection: null,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -159,5 +161,41 @@ describe('answer() (TW-DLG-011)', () => {
 
     await operation.answer('overwrite');
     expect(host.calls).toEqual([]);
+  });
+});
+
+describe('canCancel()', () => {
+  /** A handle that has applied each document in turn. */
+  function after(...documents: Partial<Progress>[]): Operation<unknown> {
+    const operation = new Operation({ token: 'tok', host: hostWith() });
+    documents.forEach((document, index) =>
+      operation.applySnapshot({ rev: index + 1, progress: progress(document), dialogs: [] }),
+    );
+    return operation;
+  }
+
+  it('is false before the handle has read a document', () => {
+    expect(canCancel(new Operation({ token: 'tok', host: hostWith() }))).toBe(false);
+  });
+
+  it.each<[string, Partial<Progress>[], boolean]>([
+    ['running, cancellable, with a percent', [{ percent: 40 }], true],
+    ['a percent of 0 is a percent', [{ percent: 0 }], true],
+    ['not cancellable', [{ cancellable: false }], false],
+    ['a document without the field', [{ cancellable: undefined }], false],
+    ['queued, no percent yet', [{ state: 'queued', percent: null }], false],
+    ['running, indeterminate from the start', [{ percent: null }], false],
+    ['indeterminate after a percent was reported', [{ percent: 30 }, { percent: null }], true],
+    ['waiting on a question, after a percent', [{ percent: 30 }, { state: 'waiting_input' }], true],
+    [
+      'holding an uncollected result',
+      [{ state: 'waiting_input', percent: 100, result: { kind: 'report', value: 1 } }],
+      false,
+    ],
+    ['done', [{ percent: 30 }, { state: 'done', percent: 100 }], false],
+    ['failed', [{ percent: 30 }, { state: 'failed', error: { code: 'x.y', message: {}, retryable: false } }], false],
+    ['cancelled', [{ percent: 30 }, { state: 'cancelled' }], false],
+  ])('%s', (_name, documents, expected) => {
+    expect(canCancel(after(...documents))).toBe(expected);
   });
 });

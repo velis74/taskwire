@@ -43,6 +43,8 @@ export { axiosCallSource } from './busy/base/axios-call-source';
 export type { TaskwireCalls } from './calls/calls';
 
 export {
+  canCancel,
+  type CancelOutcome,
   Operation,
   OperationFailed,
   OperationGone,

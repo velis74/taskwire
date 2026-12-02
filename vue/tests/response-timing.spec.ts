@@ -449,3 +449,150 @@ describe('attachMuxws: run(fn) answers at every timing while the socket carries 
     });
   });
 });
+
+/**
+ * A worker that commits progress every 100 ms. Once the server holds its cancel flag it spends
+ * `CLEAN_UP_MS` cleaning up and then ends with `ending`; with `ignoreCancel` it ends with `ending`
+ * after `CLEAN_UP_MS` whatever the flag says, as a worker that finished before it looked.
+ */
+const CLEAN_UP_MS = 2 * DELAYED_MS;
+
+type Ending = 'cancelled' | 'done' | 'result' | 'failed';
+
+function worker(token: string, ending: Ending, ignoreCancel: boolean): () => void {
+  let percent = 20;
+  let endsAt: number | null = ignoreCancel ? Date.now() + CLEAN_UP_MS : null;
+  const timer = setInterval(() => {
+    const stored = server.operations.get(token);
+    if (stored === undefined) return;
+    if (endsAt === null && stored.cancelRequested) endsAt = Date.now() + CLEAN_UP_MS;
+    if (endsAt !== null && Date.now() >= endsAt) {
+      clearInterval(timer);
+      if (ending === 'result') server.commit(token, 'waiting_input', { percent: 100, result: RESULT_WIRE });
+      else if (ending === 'failed')
+        server.commit(token, 'failed', {
+          percent,
+          error: { code: 'acme.boom', message: { text: 'boom' }, retryable: false },
+        });
+      else server.commit(token, ending, { percent: ending === 'done' ? 100 : percent });
+      return;
+    }
+    percent = Math.min(99, percent + 1);
+    server.commit(token, 'running', { percent });
+  }, 100);
+  return () => clearInterval(timer);
+}
+
+/**
+ * A started operation that has reported a percent and says it is cancellable, wrapped for the same
+ * reason as in `started()`.
+ */
+async function running(): Promise<{ op: Operation<unknown> }> {
+  const { op } = await started();
+  server.commit(op.token, 'running', { percent: 20, cancellable: true });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(op.progress?.percent).toBe(20);
+  expect(op.progress?.cancellable).toBe(true);
+  return { op };
+}
+
+describe('cancel(): the cancel and the reads answer at every timing', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    describe.each(TIMINGS)('the cancel answers %s', (writeTiming) => {
+      it.each<[Ending, 'cancelled' | 'too_late' | 'not_cancelled']>([
+        ['cancelled', 'cancelled'],
+        ['done', 'too_late'],
+        ['result', 'too_late'],
+        // A failure is never reported as a cancel; whether it resolves `too_late` or rejects is the
+        // documented choice of `cancel()`.
+        ['failed', 'not_cancelled'],
+      ])('an accepted cancel waits for the end: %s -> %s', async (ending, expected) => {
+        const { op } = await running();
+        server.readTiming = readTiming;
+        server.writeTiming = writeTiming;
+        const stop = worker(op.token, ending, ending !== 'cancelled');
+        try {
+          const outcome = outcomeOf(op.cancel());
+
+          // The answer to the cancel has arrived, the operation has not ended: nothing to report yet.
+          await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+          expect(server.operations.get(op.token)?.progress.state).toBe('running');
+          if (writeTiming === 'error') {
+            expect(outcome.state).toBe('rejected');
+            expect(outcome.reason?.response?.status).toBe(500);
+            expect(server.cancels).toEqual([]);
+            return;
+          }
+          expect(server.cancels).toEqual([op.token]);
+          expect(outcome.state).toBe('pending');
+
+          // The worker ends; the reads recover and bring the terminal document.
+          await vi.advanceTimersByTimeAsync(CLEAN_UP_MS + SETTLE_MS);
+          server.readTiming = 'immediate';
+          await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+          if (expected === 'not_cancelled') {
+            expect(outcome.state).not.toBe('pending');
+            if (outcome.state === 'resolved') expect(outcome.value).toBe('too_late');
+          } else {
+            expect(outcome.state).toBe('resolved');
+            expect(outcome.value).toBe(expected);
+          }
+        } finally {
+          stop();
+        }
+      });
+
+      it('an accepted cancel whose operation disappears before it ends is not reported as cancelled', async () => {
+        const { op } = await running();
+        server.readTiming = readTiming;
+        server.writeTiming = writeTiming;
+
+        const outcome = outcomeOf(op.cancel());
+        await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+        if (writeTiming === 'error') {
+          expect(outcome.state).toBe('rejected');
+          return;
+        }
+        expect(outcome.state).toBe('pending');
+
+        // The document is gone (its tombstone expired); the handle is dropped on the next read.
+        server.remove(op.token);
+        server.readTiming = 'immediate';
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+        expect(outcome.state).not.toBe('pending');
+        if (outcome.state === 'resolved') expect(outcome.value).toBe('too_late');
+      });
+    });
+  });
+});
+
+describe('cancel(): a refused cancel at every timing of its answer', () => {
+  describe.each(TIMINGS)('the cancel answers %s', (writeTiming) => {
+    it.each<['done' | 'result']>([['done'], ['result']])(
+      'a cancel refused with 409 is too late at once, without waiting for a read: %s',
+      async (ending) => {
+        const { op } = await running();
+        server.writeTiming = writeTiming;
+        // The operation ends at the server while the handle still shows it running.
+        if (ending === 'done') server.commit(op.token, 'done', { percent: 100 });
+        else server.commit(op.token, 'waiting_input', { percent: 100, result: RESULT_WIRE });
+        // From here on no read reaches the server: only the cancel's own answer can settle it.
+        server.readTiming = 'error';
+
+        const outcome = outcomeOf(op.cancel());
+        await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+
+        if (writeTiming === 'error') {
+          expect(outcome.state).toBe('rejected');
+          expect(outcome.reason?.response?.status).toBe(500);
+          return;
+        }
+        expect(outcome.state).toBe('resolved');
+        expect(outcome.value).toBe('too_late');
+        expect(server.cancels).toEqual([]);
+      },
+    );
+  });
+});
