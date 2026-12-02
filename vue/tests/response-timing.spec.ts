@@ -736,6 +736,32 @@ describe('cancel(): a register entry whose accepted cancel fails as a network er
   });
 });
 
+describe('cancel(): a register entry whose cancel is rejected', () => {
+  it.each(TIMINGS.filter((timing) => timing !== 'error'))(
+    'is read by the register alone again and closes when the register leaves it out (reads %s)',
+    async (readTiming) => {
+      const { op } = await adopted();
+      server.readTiming = readTiming;
+      server.writeTiming = 'error';
+      const read = `get ${DEFAULT_BASE_PATH}/${op.token}`;
+      const reads = (): number => server.requests.filter((request) => request === read).length;
+
+      const outcome = outcomeOf(op.cancel());
+      await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+      expect(outcome.state).toBe('rejected');
+      const atReject = reads();
+      await vi.advanceTimersByTimeAsync(4 * DEFAULT_POLL_SETTINGS.ceilingMs);
+      expect(reads()).toBe(atReject);
+      expect(op.closed).toBe(false);
+
+      server.commit(op.token, 'done', { percent: 100 });
+      await vi.advanceTimersByTimeAsync(2 * DEFAULT_POLL_SETTINGS.ceilingMs + DELAYED_MS);
+      expect(tw.register.map((entry) => entry.token)).not.toContain(op.token);
+      expect(op.closed).toBe(true);
+    },
+  );
+});
+
 /**
  * Where the register drop, the terminal push and the answer to the cancel fall relative to each
  * other: the steps before the answer, then the steps after it. `drop` is a register read that leaves

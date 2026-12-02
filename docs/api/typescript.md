@@ -144,13 +144,13 @@ if (canCancel(operation)) {
 A 404, 409 or 410 resolves at once. A 202 is a request, so the promise stays pending until the
 handle reads or is pushed the operation's terminal document, which is as late as the operation's
 next progress call. The terminal document decides also while the request is unanswered. A handle
-from `tw.register` has no poller of its own; it gets one when it sends the cancel, which reads the
-terminal document the register leaves out, so neither a register read without the entry nor a 202
-that arrives after the operation ended decides the outcome. A `close()` while a cancel waits takes
-effect once the outcome is known. A `failed` operation is never `'cancelled'`: its error is on
-`progress.error` and on the handle's promise. On a closed handle `cancel()` sends nothing and
-resolves from the last document it read. Any other error rejects, unless the handle has already
-read the terminal document, which then decides the outcome.
+from `tw.register` has no poller of its own; it gets one when it sends the cancel (and gives it back
+when the request is rejected), which reads the terminal document the register leaves out, so neither
+a register read without the entry nor a 202 that arrives after the operation ended decides the
+outcome. A `close()` while a cancel waits takes effect once the outcome is known. A `failed`
+operation is never `'cancelled'`: its error is on `progress.error` and on the handle's promise. On a
+closed handle `cancel()` sends nothing and resolves from the last document it read. Any other error
+rejects, unless the handle has already read the terminal document, which then decides the outcome.
 
 `canCancel(operation)` is the predicate the shipped components use to offer a cancel. It is true
 while the handle is open and has read a document that:

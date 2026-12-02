@@ -301,6 +301,15 @@ export class RegisterState {
     this.adopted.delete(token);
   }
 
+  /**
+   * The handle of `token` gave its own poller back: it departs with its register entry again, at
+   * once when the register no longer lists it (TW-REG-007).
+   */
+  returnOwnPoller(token: string, handle: Operation<unknown>): void {
+    if (this.entriesByToken.get(token) === handle) this.adopted.add(token);
+    else handle.departed();
+  }
+
   /** Rebuild the merged view. */
   refresh(): void {
     if (!this.running || this.stopped) return;

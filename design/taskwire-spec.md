@@ -1007,7 +1007,9 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   handle's promise. A register read that leaves the entry out (TW-REG-007) and a `202` that arrives
   after the operation ended MUST NOT decide the outcome: a handle without a poller of its own (a
   register entry, TW-REG-002) MUST get one before the request is sent and MUST NOT close when the
-  register leaves its entry out, and the terminal document stays readable (TW-RET-004). A `close()`
+  register leaves its entry out, and the terminal document stays readable (TW-RET-004); a rejected
+  request MUST give that poller back, so the entry is read by the register alone and closes when
+  the register leaves it out. A `close()`
   while a cancel waits MUST take effect once the outcome is known. Only a `404` on the token's read
   before a terminal document arrives (`OperationGone`, the tombstone expired) MUST resolve
   `'too_late'`. On a closed handle `cancel()` sends nothing and resolves from the last document it
@@ -1021,6 +1023,7 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   `response-timing.spec.ts::cancel(): a register entry that ends while the answer to its cancel travels`,
   `response-timing.spec.ts::cancel(): a register entry whose accepted cancel is never answered`,
   `response-timing.spec.ts::cancel(): a register entry whose accepted cancel fails as a network error`,
+  `response-timing.spec.ts::cancel(): a register entry whose cancel is rejected`,
   `response-timing.spec.ts::cancel(): a refused cancel at every timing of its answer`,
   `operation.spec.ts::a close() while a cancel waits takes effect once the terminal document decides the outcome`.
 
