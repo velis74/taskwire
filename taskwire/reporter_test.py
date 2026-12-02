@@ -548,6 +548,34 @@ def test_operation_sync_form_runs_children_on_its_loop():
     assert all(loop is observed["loop"] for loop in store.commit_loops)
 
 
+def test_sync_form_on_the_operations_own_loop_raises():
+    """TW-API-003: a synchronous call made on the thread that runs the operation's loop raises `RuntimeError`
+    instead of waiting on that loop, for the root and for its children."""
+    outcomes: list[str] = []
+
+    async def scenario() -> None:
+        async with operation(new_token(), session=NS, store=MemoryStore(), result_kind="report") as reporter:
+            for target in (reporter, reporter.subtask(0.0, 50.0), reporter.split(1.0, 1.0)[0]):
+                with pytest.raises(RuntimeError, match="own loop"):
+                    target.sync.set(percent=10.0)
+            with reporter.subtask(50.0, 100.0), pytest.raises(RuntimeError, match="own loop"):
+                taskwire.progress.sync.set(percent=10.0)
+        outcomes.append("returned")
+
+    def worker() -> None:
+        try:
+            asyncio.run(scenario())
+        except BaseException as exc:  # noqa: BLE001 - reported by the assertion below
+            outcomes.append(repr(exc))
+
+    thread = threading.Thread(target=worker, name="taskwire-test-loop", daemon=True)
+    thread.start()
+    thread.join(timeout=10)
+
+    assert not thread.is_alive(), "the synchronous form blocked the operation's loop"
+    assert outcomes == ["returned"]
+
+
 async def test_keepalive_touches_without_cooperation(restored_settings):
     """TW-RET-002: `touch` runs every `active_ttl / 4` while the block awaits nothing but `set()`
     (TW-THR-003)."""

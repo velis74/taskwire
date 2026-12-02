@@ -674,9 +674,21 @@ class SyncReporter:
             loop = self._reporter._loop
             if loop is None or not loop.is_running():
                 return asyncio.run(result)
+            if _running_loop() is loop:
+                # Waiting on the loop this thread runs would block it for good.
+                result.close()
+                raise RuntimeError(f"reporter.sync.{name}() called on the operation's own loop: await {name}() instead")
             return asyncio.run_coroutine_threadsafe(result, loop).result()
 
         return call
+
+
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    """The event loop running in this thread, or `None`."""
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
 
 
 def _opening_progress(
