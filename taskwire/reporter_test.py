@@ -499,6 +499,101 @@ def test_operation_sync_form_runs_on_its_own_loop():
     assert store.commits[-1].title == Text(key="acme.importer.title")
 
 
+class LoopRecordingStore(RecordingStore):
+    """A `RecordingStore` that records the running loop of every commit."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.commit_loops: list[asyncio.AbstractEventLoop] = []
+
+    async def commit(self, key: str, progress: Progress, ttl: float) -> Commit:
+        self.commit_loops.append(asyncio.get_running_loop())
+        return await super().commit(key, progress, ttl)
+
+
+def test_operation_sync_form_runs_children_on_its_loop():
+    """TW-API-002 / TW-API-003: the synchronous calls of a `subtask()` or `split()` child, at any depth and
+    through the ambient binding, run on the operation's loop."""
+    store = LoopRecordingStore()
+    token = new_token()
+    failures: list[Exception] = []
+    observed: dict[str, Any] = {}
+
+    def worker() -> None:
+        try:
+            with operation(token, session=NS, store=store, result_kind="report") as reporter:
+                observed["loop"] = reporter._loop
+                child = reporter.subtask(0.0, 50.0)
+                child.sync.set(percent=50.0)
+                child.sync.flush()
+                grandchild = child.subtask(50.0, 100.0)
+                grandchild.sync.set(percent=100.0)
+                grandchild.sync.flush()
+                first, _second = reporter.split(1.0, 1.0)
+                first.sync.set(percent=100.0)
+                first.sync.flush()
+                with reporter.subtask(50.0, 100.0):
+                    taskwire.progress.sync.set(percent=50.0)
+                    taskwire.progress.sync.flush()
+        except Exception as exc:
+            failures.append(exc)
+
+    thread = threading.Thread(target=worker, name="taskwire-test-worker")
+    thread.start()
+    thread.join(timeout=10)
+
+    assert not thread.is_alive(), "the synchronous form did not return"
+    assert not failures, failures
+    assert len(store.commit_loops) >= 6
+    assert all(loop is observed["loop"] for loop in store.commit_loops)
+
+
+async def test_async_form_runs_children_sync_calls_from_a_thread_on_its_loop():
+    """TW-API-003: in `async with operation(...)`, a child's synchronous calls made from a worker thread run on the
+    operation's loop."""
+    store = LoopRecordingStore()
+    async with operation(new_token(), session=NS, store=store, result_kind="report") as reporter:
+        child = reporter.subtask(0.0, 50.0)
+
+        def worker() -> None:
+            child.sync.set(percent=50.0)
+            child.sync.flush()
+
+        await asyncio.wait_for(asyncio.to_thread(worker), timeout=10)
+
+    loop = asyncio.get_running_loop()
+    assert store.commit_loops
+    assert all(commit_loop is loop for commit_loop in store.commit_loops)
+
+
+def test_sync_form_on_the_operations_own_loop_raises():
+    """TW-API-003: a synchronous call made on the thread that runs the operation's loop raises `RuntimeError`
+    instead of waiting on that loop, for the root and for its children."""
+    outcomes: list[str] = []
+
+    async def scenario() -> None:
+        async with operation(new_token(), session=NS, store=MemoryStore(), result_kind="report") as reporter:
+            for target in (reporter, reporter.subtask(0.0, 50.0), reporter.split(1.0, 1.0)[0]):
+                with pytest.raises(RuntimeError, match="own loop"):
+                    target.sync.set(percent=10.0)
+            with reporter.subtask(50.0, 100.0), pytest.raises(RuntimeError, match="own loop"):
+                taskwire.progress.sync.set(percent=10.0)
+        outcomes.append("returned")
+
+    def worker() -> None:
+        try:
+            asyncio.run(scenario())
+        except BaseException as exc:  # noqa: BLE001 - reported by the assertion below
+            outcomes.append(repr(exc))
+
+    thread = threading.Thread(target=worker, name="taskwire-test-loop", daemon=True)
+    thread.start()
+    thread.join(timeout=10)
+
+    assert not thread.is_alive(), "the synchronous form blocked the operation's loop"
+    assert outcomes == ["returned"]
+
+
 async def test_keepalive_touches_without_cooperation(restored_settings):
     """TW-RET-002: `touch` runs every `active_ttl / 4` while the block awaits nothing but `set()`
     (TW-THR-003)."""
