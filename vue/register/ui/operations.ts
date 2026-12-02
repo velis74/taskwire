@@ -2,23 +2,18 @@ import { defineComponent, h, onScopeDispose, type PropType, shallowRef, toRaw, t
 
 import type { Taskwire } from '../../client/taskwire';
 import { use_taskwire } from '../../client/use-taskwire';
-import type { Operation } from '../../operation/base/operation';
+import { canCancel, type Operation } from '../../operation/base/operation';
+import { CANCEL_CAPTIONS, CancelRequests, tooLateNotice } from '../../ui/cancel-requests';
 import { defaultTranslate, type Translate } from '../../ui/translate';
 import { actionButton, ownBar } from '../../ui/widgets';
-import { isTerminal, type Result, type Text } from '../../wire/wire';
+import type { Result, Text } from '../../wire/wire';
 
 /** The button captions of `TaskwireOperations`; `text` is what `defaultTranslate` shows. */
 const CAPTIONS = {
-  cancel: { key: 'taskwire.cancel', text: 'Cancel' },
+  cancel: CANCEL_CAPTIONS.cancel,
   collect: { key: 'taskwire.collect', text: 'Collect' },
   dismiss: { key: 'taskwire.dismiss', text: 'Dismiss' },
 } satisfies Record<string, Text>;
-
-/** Whether a cancel can still reach the operation: it has not ended and holds no result. */
-function cancellable(operation: Operation<unknown>): boolean {
-  const progress = operation.progress;
-  return progress !== null && !isTerminal(progress) && (progress.result ?? null) === null;
-}
 
 /**
  * Every current operation of the namespace, one row each: `tw.register`, in its order (TW-REG-005).
@@ -31,13 +26,19 @@ function cancellable(operation: Operation<unknown>): boolean {
  * `data-state` with the derived state (TW-PROG-010). Clicking a row selects it (`tw.select`), which
  * is the operation `TaskwireFooter` draws; the selected row carries `aria-current="true"`. Per row:
  *
- * - **Cancel** while the operation has not ended and holds no result (TW-CANCEL-003);
+ * - **Cancel** while `canCancel(operation)` holds and no cancel of this component waits for its
+ *   outcome (TW-CANCEL-003);
  * - **Collect** and **Dismiss** while it holds a result (TW-REST-008). `collected` is emitted with
  *   the released `Result` and the operation (TW-TS-013).
  *
+ * A cancel answered `too_late` adds a notice row before the operation rows (class
+ * `taskwire-operations__too-late`, key `taskwire.cancel_too_late`) with the operation's title and a
+ * **Dismiss** button; it stays until the user dismisses it, also after the operation has left the
+ * register.
+ *
  * A write that rejects is emitted as `error` with the error and the operation; the handle already
  * resolves the 404, 409 and 410 of a race with another tab quietly. Nothing is rendered while the
- * register is empty (TW-REG-017).
+ * register is empty and no notice is shown (TW-REG-017).
  */
 export const TaskwireOperations = defineComponent({
   name: 'TaskwireOperations',
@@ -63,6 +64,14 @@ export const TaskwireOperations = defineComponent({
       }),
     );
 
+    const cancels = new CancelRequests();
+    const cancelsChanged = shallowRef(0);
+    onScopeDispose(
+      cancels.onChange(() => {
+        cancelsChanged.value += 1;
+      }),
+    );
+
     const write = (operation: Operation<unknown>, act: () => Promise<unknown>): void => {
       act().catch((error: unknown) => emit('error', error, operation));
     };
@@ -70,10 +79,10 @@ export const TaskwireOperations = defineComponent({
     const row = (operation: Operation<unknown>): VNode => {
       const progress = operation.progress;
       const actions: VNode[] = [];
-      if (cancellable(operation)) {
+      if (canCancel(operation) && !cancels.isPending(operation.token)) {
         actions.push(
           actionButton('taskwire-operations__cancel', translate(CAPTIONS.cancel), () =>
-            write(operation, () => operation.cancel()),
+            write(operation, () => cancels.request(operation)),
           ),
         );
       }
@@ -106,8 +115,13 @@ export const TaskwireOperations = defineComponent({
     };
 
     return () => {
-      if (entries.value.length === 0) return null;
-      return h('ul', { class: 'taskwire-operations' }, entries.value.map(row));
+      // Read so that a change of the cancels re-renders.
+      void cancelsChanged.value;
+      const notices = cancels.notices.map((notice) =>
+        tooLateNotice('taskwire-operations', notice, translate, () => cancels.dismiss(notice.token)),
+      );
+      if (entries.value.length === 0 && notices.length === 0) return null;
+      return h('ul', { class: 'taskwire-operations' }, [...notices, ...entries.value.map(row)]);
     };
   },
 });

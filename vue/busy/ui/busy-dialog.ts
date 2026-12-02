@@ -14,6 +14,8 @@ import {
 
 import type { Taskwire } from '../../client/taskwire';
 import { use_taskwire } from '../../client/use-taskwire';
+import { canCancel, type Operation } from '../../operation/base/operation';
+import { CANCEL_CAPTIONS, CancelRequests, tooLateNotice } from '../../ui/cancel-requests';
 import { defaultTranslate, type Translate } from '../../ui/translate';
 import { actionButton, ownBar } from '../../ui/widgets';
 import type { Text } from '../../wire/wire';
@@ -26,6 +28,18 @@ const CAPTIONS = {
   unreachable: { key: 'taskwire.unreachable', text: 'No connection to the server.' },
 } satisfies Record<string, Text>;
 
+const busyCancels = new WeakMap<Taskwire, CancelRequests>();
+
+/** The cancels asked for from the busy dialog of `client`; one per client, so `useBusyDialog` sees them. */
+function cancelsOf(client: Taskwire): CancelRequests {
+  let cancels = busyCancels.get(client);
+  if (cancels === undefined) {
+    cancels = new CancelRequests();
+    busyCancels.set(client, cancels);
+  }
+  return cancels;
+}
+
 /**
  * The body of the busy dialog: `tw.busy` as a label, a bar, an optional list of the listed calls,
  * and a notice with **Try now** while a call is unreachable.
@@ -37,8 +51,17 @@ const CAPTIONS = {
  * The bar is `busy.percent`, indeterminate when it is `null`; the label is `busy.label`. With
  * `showCalls` each listed call whose operation has a document is a row with the operation's title,
  * label and own bar. While `busy.unreachable` holds a notice is shown, and **Try now** calls
- * `tw.retryNow()`. Unstyled markup with `taskwire-busy*` classes; renders nothing while
- * `busy.visible` and `busy.unreachable` are both false.
+ * `tw.retryNow()`.
+ *
+ * **Cancel** (`taskwire.cancel`) is shown for a listed call whose operation satisfies
+ * `canCancel(operation)` and has no cancel of this body waiting for its outcome: in the call's row
+ * with `showCalls`, else in the body when `busy.calls` holds exactly that one call. A cancel answered
+ * `too_late` adds a notice (`taskwire.cancel_too_late`) with the operation's title and **Dismiss**;
+ * it is shown, also once `busy.visible` is false, until the user dismisses it. A cancel that rejects
+ * is emitted as `error` with the error and the operation.
+ *
+ * Unstyled markup with `taskwire-busy*` classes; renders nothing while `busy.visible` and
+ * `busy.unreachable` are both false and no notice is shown.
  */
 export const TaskwireBusy = defineComponent({
   name: 'TaskwireBusy',
@@ -47,7 +70,10 @@ export const TaskwireBusy = defineComponent({
     translate: { type: Function as PropType<Translate>, default: undefined },
     showCalls: { type: Boolean, default: false },
   },
-  setup(props) {
+  emits: {
+    error: (error: unknown, operation: Operation<unknown>) => operation !== undefined,
+  },
+  setup(props, { emit }) {
     const client = toRaw(props.client) ?? use_taskwire();
     const translate = props.translate ?? defaultTranslate;
 
@@ -58,6 +84,21 @@ export const TaskwireBusy = defineComponent({
       }),
     );
 
+    const cancels = cancelsOf(client);
+    const cancelsChanged = shallowRef(0);
+    onScopeDispose(
+      cancels.onChange(() => {
+        cancelsChanged.value += 1;
+      }),
+    );
+
+    const cancelButton = (className: string, operation: Operation<unknown> | null): VNode | null => {
+      if (operation === null || !canCancel(operation) || cancels.isPending(operation.token)) return null;
+      return actionButton(className, translate(CANCEL_CAPTIONS.cancel), () => {
+        cancels.request(operation).catch((error: unknown) => emit('error', error, operation));
+      });
+    };
+
     const callRow = (call: BusyCall): VNode | null => {
       const operation = call.operation;
       const progress = operation?.progress ?? null;
@@ -66,16 +107,31 @@ export const TaskwireBusy = defineComponent({
         h('div', { class: 'taskwire-busy__call-title' }, translate(operation.title, '')),
         h('div', { class: 'taskwire-busy__call-label' }, translate(progress.label ?? null, '')),
         ownBar('taskwire-busy__call-bar', progress.percent),
+        cancelButton('taskwire-busy__call-cancel', operation),
       ]);
     };
 
     return () => {
       const state = busy.value;
-      if (!state.visible && !state.unreachable) return null;
+      // Read so that a change of the cancels re-renders.
+      void cancelsChanged.value;
+      const notices = cancels.notices;
+      if (!state.visible && !state.unreachable && notices.length === 0) return null;
+      const onlyCall = !props.showCalls && state.calls.length === 1 ? state.calls[0] : null;
       return h('div', { class: 'taskwire-busy', 'data-unreachable': state.unreachable ? 'true' : 'false' }, [
-        h('div', { class: 'taskwire-busy__label' }, translate(state.label, '')),
-        ownBar('taskwire-busy__bar', state.percent),
+        state.visible ? h('div', { class: 'taskwire-busy__label' }, translate(state.label, '')) : null,
+        state.visible ? ownBar('taskwire-busy__bar', state.percent) : null,
         props.showCalls ? h('ul', { class: 'taskwire-busy__calls' }, state.calls.map(callRow)) : null,
+        onlyCall === null ? null : cancelButton('taskwire-busy__cancel', onlyCall.operation),
+        notices.length === 0
+          ? null
+          : h(
+              'ul',
+              { class: 'taskwire-busy__notices' },
+              notices.map((notice) =>
+                tooLateNotice('taskwire-busy', notice, translate, () => cancels.dismiss(notice.token)),
+              ),
+            ),
         state.unreachable
           ? h('div', { class: 'taskwire-busy__unreachable', role: 'alert' }, [
               h('span', { class: 'taskwire-busy__unreachable-text' }, translate(CAPTIONS.unreachable)),
@@ -111,18 +167,23 @@ export interface BusyDialogOptions {
  * ```
  *
  * Opens `modal.custom(title, body, { client, translate, showCalls })` while `tw.busy.visible`
- * holds and `modal.openCount` is 0, and closes it, with `close('idle')`, when `visible` becomes
- * false. While another dialog is open the busy dialog waits and opens once `openCount` drops to 0;
- * a dialog opened above the busy dialog leaves it open. The body subscribes to `tw.busy` itself, so
+ * holds and `modal.openCount` is 0, and closes it, with `close('idle')`, when `visible` is false,
+ * no cancel asked for from `TaskwireBusy` waits for its outcome and no `too_late` notice of it is
+ * shown: the open dialog stays until the user dismisses the notices. While another dialog is open
+ * the busy dialog waits and opens once `openCount` drops to 0; a dialog opened above the busy dialog
+ * leaves it open. The body subscribes to `tw.busy` itself, so
  * the props stay the same while the dialog is open. **Try now** is a button of the body: a dialog
  * action settles the dialog when it runs. The kit adds its **Close** action; a dialog the user
  * closes stays closed until `visible` has been false once. `stop()` closes an open dialog and stops
  * following `tw.busy` and `openCount`; the surrounding effect scope calls it when it ends.
+ * A dialog that closes drops its notices.
  */
 export function useBusyDialog(options: BusyDialogOptions = {}): { stop: () => void } {
   const client = options.client ?? use_taskwire();
   const translate = options.translate ?? defaultTranslate;
   const body = options.component ?? TaskwireBusy;
+
+  const cancels = cancelsOf(client);
 
   let open: ReturnType<typeof modal.custom> | null = null;
   let dismissed = false;
@@ -130,6 +191,7 @@ export function useBusyDialog(options: BusyDialogOptions = {}): { stop: () => vo
   const sync = (state: BusyState): void => {
     if (!state.visible) {
       dismissed = false;
+      if (open !== null && (cancels.anyPending || cancels.notices.length > 0)) return;
       const closing = open;
       open = null;
       closing?.close('idle');
@@ -144,14 +206,16 @@ export function useBusyDialog(options: BusyDialogOptions = {}): { stop: () => vo
     open = dialog;
     const ended = (): void => {
       if (open !== dialog) return;
-      // Closed by the user while still busy.
+      // Closed by the user, while busy or while a notice is shown.
       open = null;
       dismissed = true;
+      cancels.dismissAll();
     };
     dialog.then(ended, ended);
   };
 
   const stopListening = client.onBusyChange(sync);
+  const stopCancels = cancels.onChange(() => sync(client.busy));
   const stopWatching = watch(
     () => modal.openCount,
     () => sync(client.busy),
@@ -160,10 +224,12 @@ export function useBusyDialog(options: BusyDialogOptions = {}): { stop: () => vo
 
   const stop = (): void => {
     stopListening();
+    stopCancels();
     stopWatching();
     const closing = open;
     open = null;
     closing?.close('idle');
+    cancels.dismissAll();
   };
   if (getCurrentScope() !== undefined) onScopeDispose(stop);
   return { stop };

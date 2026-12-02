@@ -6,6 +6,7 @@ import { resetTaskwireConfig } from '../../client/config';
 import { Taskwire } from '../../client/taskwire';
 import { Operation, type OperationHost } from '../../operation/base/operation';
 import { TaskwireBusy, useBusyDialog } from '../../vuetify';
+import type { Progress } from '../../wire/wire';
 import type { CallEvent, CallSource } from '../base/busy';
 
 interface OpenDialog {
@@ -211,5 +212,206 @@ describe('TaskwireBusy', () => {
     expect(wrapper.find('.taskwire-busy__bar').attributes('aria-valuenow')).toBe('40');
     expect(wrapper.find('.taskwire-busy__call-title').text()).toBe('Import');
     expect(wrapper.find('.taskwire-busy__call-bar').attributes('aria-valuenow')).toBe('40');
+  });
+});
+
+describe('TaskwireBusy: cancelling a listed call', () => {
+  const NOTICE = 'The operation finished before the cancel reached the server.';
+
+  function hostless(): OperationHost {
+    const noop = (): undefined => undefined;
+    const quiet = async (): Promise<undefined> => undefined;
+    return {
+      release: noop,
+      show: noop,
+      hide: noop,
+      mute: noop,
+      unmute: noop,
+      clearOverride: noop,
+      replyToDialog: quiet,
+      cancel: quiet,
+      collect: quiet,
+      dismiss: quiet,
+    };
+  }
+
+  function progress(overrides: Partial<Progress> = {}): Progress {
+    return {
+      state: 'running',
+      percent: 40,
+      title: { text: 'Import' },
+      label: { text: 'Rows' },
+      data: {},
+      error: null,
+      result: null,
+      resultKind: null,
+      cancellable: true,
+      originSession: 'ns',
+      originConnection: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      ...overrides,
+    };
+  }
+
+  function operationWith(token: string, overrides: Partial<Progress> = {}): Operation<unknown> {
+    const operation = new Operation({ token, host: hostless() });
+    operation.applySnapshot({ rev: 1, dialogs: [], progress: progress(overrides) });
+    return operation;
+  }
+
+  /** A client reduced to what `TaskwireBusy` reads, listing one call per operation. */
+  function clientFor(...operations: Operation<unknown>[]): Taskwire {
+    const state = {
+      visible: true,
+      unreachable: false,
+      calls: operations.map((operation) => ({
+        key: operation.token,
+        startedAt: 0,
+        attempts: 0,
+        unreachable: false,
+        operation,
+      })),
+      percent: 40,
+      label: { text: 'Rows' },
+    };
+    return { busy: state, onBusyChange: () => () => undefined, retryNow: () => undefined } as unknown as Taskwire;
+  }
+
+  const cancelButtons = (wrapper: ReturnType<typeof mount>) =>
+    wrapper.findAll('button').filter((button) => button.text() === 'Cancel');
+
+  /** Whether the too-late notice is on screen: in the component, or as a kit message. */
+  function noticeShown(wrapper: ReturnType<typeof mount>): boolean {
+    const inKit = kit.messages.some((dialog) =>
+      [dialog.title, String(dialog.name)].some((text) => text.includes(NOTICE)),
+    );
+    return wrapper.text().includes(NOTICE) || inKit;
+  }
+
+  /** Dismiss the notice the way a user does: its own button, or the kit message's. */
+  async function dismissNotice(wrapper: ReturnType<typeof mount>): Promise<void> {
+    const message = kit.messages.find((dialog) =>
+      [dialog.title, String(dialog.name)].some((text) => text.includes(NOTICE)),
+    );
+    if (message !== undefined) {
+      message.resolve('ok');
+    } else {
+      const holders = wrapper
+        .findAll('[class*="taskwire"]')
+        .filter((element) => element.text().includes(NOTICE) && element.find('button').exists());
+      const notice = holders[holders.length - 1];
+      expect(notice, 'the notice carries its own dismiss button').toBeDefined();
+      const buttons = notice.findAll('button').filter((button) => button.text() !== 'Cancel');
+      await buttons[buttons.length - 1].trigger('click');
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    await nextTick();
+  }
+
+  it('offers Cancel only for the listed calls whose operation can be cancelled', async () => {
+    const offered = operationWith('offered');
+    const notCancellable = operationWith('not-cancellable', { cancellable: false });
+    const indeterminate = operationWith('indeterminate', { percent: null });
+    const queued = operationWith('queued', { state: 'queued', percent: null });
+    const wrapper = mount(TaskwireBusy, {
+      props: { client: clientFor(offered, notCancellable, indeterminate, queued), showCalls: true },
+    });
+
+    const calls = wrapper.findAll('.taskwire-busy__call');
+    expect(calls).toHaveLength(4);
+    expect(calls.map((call) => call.findAll('button').some((button) => button.text() === 'Cancel'))).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('offers no Cancel for a call without an operation', async () => {
+    const wrapper = mount(TaskwireBusy, { props: { client: tw, showCalls: true } });
+    await busyFor('plain');
+    await nextTick();
+    expect(wrapper.find('.taskwire-busy').exists()).toBe(true);
+    expect(cancelButtons(wrapper)).toHaveLength(0);
+  });
+
+  it('with one call and the calls hidden, puts one Cancel in the body', async () => {
+    const operation = operationWith('only');
+    const cancel = vi.spyOn(operation, 'cancel').mockResolvedValue('cancelled');
+    const wrapper = mount(TaskwireBusy, { props: { client: clientFor(operation), showCalls: false } });
+
+    expect(wrapper.find('.taskwire-busy__call').exists()).toBe(false);
+    expect(cancelButtons(wrapper)).toHaveLength(1);
+    await cancelButtons(wrapper)[0].trigger('click');
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    await nextTick();
+    expect(noticeShown(wrapper)).toBe(false);
+  });
+
+  it('with several calls and the calls hidden, offers no Cancel in the body', () => {
+    const wrapper = mount(TaskwireBusy, {
+      props: { client: clientFor(operationWith('a'), operationWith('b')), showCalls: false },
+    });
+    expect(cancelButtons(wrapper)).toHaveLength(0);
+  });
+
+  it.each([true, false])('cancels the call it sits on (calls shown: %s)', async (showCalls) => {
+    const first = operationWith('first');
+    const second = operationWith('second');
+    const firstCancel = vi.spyOn(first, 'cancel').mockResolvedValue('cancelled');
+    const secondCancel = vi.spyOn(second, 'cancel').mockResolvedValue('cancelled');
+    const operations = showCalls ? [first, second] : [second];
+    const wrapper = mount(TaskwireBusy, { props: { client: clientFor(...operations), showCalls } });
+
+    const buttons = cancelButtons(wrapper);
+    await buttons[buttons.length - 1].trigger('click');
+    expect(secondCancel).toHaveBeenCalledTimes(1);
+    expect(firstCancel).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'shows the too-late notice until the user dismisses it (calls shown: %s)',
+    async (showCalls) => {
+      const operation = operationWith('late');
+      let answer: (outcome: 'cancelled' | 'too_late') => void = () => undefined;
+      vi.spyOn(operation, 'cancel').mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      const wrapper = mount(TaskwireBusy, { props: { client: clientFor(operation), showCalls } });
+
+      await cancelButtons(wrapper)[0].trigger('click');
+      await vi.advanceTimersByTimeAsync(0);
+      await nextTick();
+      // Nothing to say while the cancel is on its way.
+      expect(noticeShown(wrapper)).toBe(false);
+
+      answer('too_late');
+      await vi.advanceTimersByTimeAsync(0);
+      await nextTick();
+      expect(noticeShown(wrapper)).toBe(true);
+
+      // It stays until dismissed: no timer takes it away.
+      await vi.advanceTimersByTimeAsync(60_000);
+      await nextTick();
+      expect(noticeShown(wrapper)).toBe(true);
+
+      await dismissNotice(wrapper);
+      expect(noticeShown(wrapper)).toBe(false);
+    },
+  );
+
+  it('shows no notice when the cancel took effect', async () => {
+    const operation = operationWith('stopped');
+    vi.spyOn(operation, 'cancel').mockResolvedValue('cancelled');
+    const wrapper = mount(TaskwireBusy, { props: { client: clientFor(operation), showCalls: true } });
+
+    await cancelButtons(wrapper)[0].trigger('click');
+    await vi.advanceTimersByTimeAsync(0);
+    await nextTick();
+    expect(noticeShown(wrapper)).toBe(false);
   });
 });

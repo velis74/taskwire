@@ -1,5 +1,6 @@
-import { mount } from '@vue/test-utils';
+import { mount, type VueWrapper } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 
 import type { Taskwire } from '../../client/taskwire';
 import { Operation, type OperationHost } from '../../operation/base/operation';
@@ -24,6 +25,7 @@ function progress(overrides: Partial<Progress> = {}): Progress {
     error: null,
     result: null,
     resultKind: 'report',
+    cancellable: true,
     originSession: 'acct-42',
     originConnection: null,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -147,5 +149,91 @@ describe('TaskwireOperations', () => {
       undefined,
       'true',
     ]);
+  });
+});
+
+describe('TaskwireOperations: cancelling a row', () => {
+  const NOTICE = 'The operation finished before the cancel reached the server.';
+
+  const cancelOf = (row: ReturnType<VueWrapper['find']>) =>
+    row.findAll('button').filter((button) => button.text() === 'Cancel');
+
+  /** The innermost taskwire element that holds the notice and a button: the notice itself. */
+  function notice(wrapper: VueWrapper) {
+    const holders = wrapper
+      .findAll('[class*="taskwire"]')
+      .filter((element) => element.text().includes(NOTICE) && element.find('button').exists());
+    return holders.length === 0 ? null : holders[holders.length - 1];
+  }
+
+  async function settle(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+  }
+
+  it('offers Cancel only on the rows that can be cancelled', () => {
+    const client = new FakeClient();
+    client.register = [
+      operationWith('offered', hostWith(), { percent: 40 }),
+      operationWith('not-cancellable', hostWith(), { cancellable: false }),
+      operationWith('no-percent-yet', hostWith(), { percent: null }),
+      operationWith('queued', hostWith(), { state: 'queued', percent: null }),
+      operationWith('asking', hostWith(), { state: 'waiting_input', percent: 10 }),
+    ];
+    const wrapper = mount(TaskwireOperations, { props: { client: client.asClient() } });
+    const rows = wrapper.findAll('.taskwire-operations__row');
+    expect(rows.map((row) => cancelOf(row).length)).toEqual([1, 0, 0, 0, 1]);
+  });
+
+  it('keeps offering Cancel when a row that reported a percent goes indeterminate', () => {
+    const operation = new Operation({ token: 'sticky', host: hostWith() });
+    operation.applySnapshot({ rev: 1, progress: progress({ percent: 30 }), dialogs: [] });
+    operation.applySnapshot({ rev: 2, progress: progress({ percent: null }), dialogs: [] });
+    const client = new FakeClient();
+    client.register = [operation];
+    const wrapper = mount(TaskwireOperations, { props: { client: client.asClient() } });
+    expect(cancelOf(wrapper.find('.taskwire-operations__row'))).toHaveLength(1);
+  });
+
+  it('shows the too-late notice until the user dismisses it', async () => {
+    const operation = operationWith('late', hostWith(), { percent: 40 });
+    let answer: (outcome: 'cancelled' | 'too_late') => void = () => undefined;
+    const cancel = vi.spyOn(operation, 'cancel').mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const client = new FakeClient();
+    client.register = [operation];
+    const wrapper = mount(TaskwireOperations, { props: { client: client.asClient() } });
+
+    await cancelOf(wrapper.find('.taskwire-operations__row'))[0].trigger('click');
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(wrapper.text()).not.toContain(NOTICE);
+
+    answer('too_late');
+    await settle();
+    expect(wrapper.text()).toContain(NOTICE);
+    // The click on the notice's button selects no row.
+    const shown = notice(wrapper);
+    expect(shown, 'the notice carries its own dismiss button').not.toBeNull();
+    const dismiss = shown!.findAll('button').filter((button) => button.text() !== 'Cancel');
+    await dismiss[dismiss.length - 1].trigger('click');
+    await settle();
+    expect(wrapper.text()).not.toContain(NOTICE);
+    expect(client.selected).toBeNull();
+  });
+
+  it('shows no notice when the cancel took effect', async () => {
+    const operation = operationWith('stopped', hostWith(), { percent: 40 });
+    vi.spyOn(operation, 'cancel').mockResolvedValue('cancelled');
+    const client = new FakeClient();
+    client.register = [operation];
+    const wrapper = mount(TaskwireOperations, { props: { client: client.asClient() } });
+
+    await cancelOf(wrapper.find('.taskwire-operations__row'))[0].trigger('click');
+    await settle();
+    expect(wrapper.text()).not.toContain(NOTICE);
   });
 });
