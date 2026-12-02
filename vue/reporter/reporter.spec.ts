@@ -858,6 +858,22 @@ describe('cancellation', () => {
       }),
     ).rejects.toBeInstanceOf(OperationCancelled);
   });
+
+  it("throws from a throttled child's call once a sibling's commit saw the cancel (TW-CANCEL-002)", async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+    const clock = new Clock();
+
+    await operation({ ...options(store, token, clock), raiseOnCancel: true }, async (reporter) => {
+      const [quiet, loud] = reporter.split(1, 1);
+      store.requestCancel(key(token));
+      clock.advance(DEFAULT_SETTINGS.progressInterval);
+      await quiet.set({ percent: 10, raiseOnCancel: false });
+      expect(loud.cancelled).toBe(true);
+      await expect(loud.set({ percent: 10 })).rejects.toBeInstanceOf(OperationCancelled);
+      await quiet.set({ percent: 20, raiseOnCancel: false });
+    });
+  });
 });
 
 describe('failing loudly', () => {

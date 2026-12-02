@@ -658,13 +658,16 @@ export class Reporter {
 
     if (this.lastCommit === null || now - this.lastCommit >= interval) {
       await this.commit(undefined, undefined, origin);
+    } else {
+      // TW-CANCEL-002: a throttled call throws on a cancel an earlier commit already saw.
+      this.raiseIfCancelled(origin);
     }
   }
 
   /**
    * TW-CANCEL-002: once cancel is requested the next progress call throws `OperationCancelled`,
-   * except while writing a terminal state or when `origin`, the reporter whose call made the write,
-   * resolves `raiseOnCancel` to false.
+   * except while writing a terminal state or when `origin`, the reporter whose call it is, resolves
+   * `raiseOnCancel` to false.
    */
   private raiseIfCancelled(origin: Reporter, writingState?: ProgressState): void {
     if (!this.cancelledValue) return;

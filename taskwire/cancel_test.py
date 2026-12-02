@@ -216,6 +216,29 @@ async def test_child_policy_holds_through_the_sync_wrapper():
             await asyncio.to_thread(lambda: sub.sync.set(percent=20, raise_on_cancel=True))
 
 
+@pytest.mark.usefixtures("_raising_default")
+async def test_throttled_child_call_raises_on_a_cancel_already_seen():
+    """TW-CANCEL-002 / TW-CANCEL-003: a raising child's call inside the throttle interval raises once
+    a sibling's commit, made under `raise_on_cancel=False`, has seen the cancel."""
+    previous = settings.progress_interval
+    settings.progress_interval = 0.1
+    now = [0.0]
+    store = MemoryStore()
+    token = new_token()
+    try:
+        async with operation(token, session=NS, result_kind="k", store=store, clock=lambda: now[0]) as reporter:
+            quiet, loud = reporter.split(1, 1)
+            await store.request_cancel(make_key(NS, token))
+            now[0] += 1.0
+            await quiet.set(percent=10, raise_on_cancel=False)  # commits and sees the cancel
+            assert loud.cancelled is True
+            with pytest.raises(OperationCancelled):
+                await loud.set(percent=10)  # throttled: no commit of its own
+            await quiet.set(percent=20, raise_on_cancel=False)  # throttled, must not raise
+    finally:
+        settings.progress_interval = previous
+
+
 @pytest.mark.usefixtures("_unthrottled", "_raising_default")
 async def test_cancel_wakes_dialog_blocked_worker():
     """TW-CANCEL-007: a cancel wakes a worker blocked in `ask()`, which raises `OperationCancelled`.

@@ -16,6 +16,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   takes its nearest ancestor's at each call, then `settings.raise_on_cancel` (TW-CANCEL-003). This holds for
   `child.sync`, `flush()` and a child's `done()`; `ask()` still raises on a withdrawn dialog whatever the policy
   (TW-DLG-012).
+- A call that the throttle does not commit raises `OperationCancelled` once an earlier commit has seen the cancel and
+  its reporter's policy raises, so a raising reporter is no longer passed over while a sibling with
+  `raise_on_cancel=False` makes every commit (TW-CANCEL-002).
 - `cancelled` on a `subtask()` or `split()` child is the operation's flag, refreshed by every commit of the operation
   and by `was_aborted()` / `wasAborted()` on any of its reporters (TW-CANCEL-004); it stayed `False` before.
 

@@ -396,6 +396,9 @@ class Reporter:
 
         if self._last_commit is None or (now - self._last_commit) >= interval:
             await self._commit(origin=origin)
+        else:
+            # TW-CANCEL-002: a throttled call raises on a cancel an earlier commit already saw.
+            self._raise_if_cancelled(None, origin or self)
 
     async def _commit(
         self, *, state: ProgressState | None = None, ttl: float | None = None, origin: Reporter | None = None
@@ -589,7 +592,7 @@ class Reporter:
 
     def _raise_if_cancelled(self, writing_state: ProgressState | None, origin: Reporter) -> None:
         """TW-CANCEL-002: once a cancel is seen, the next progress call raises `OperationCancelled`
-        unless `origin`, the reporter whose call made the write, resolves `raise_on_cancel` to False.
+        unless `origin`, the reporter whose call it is, resolves `raise_on_cancel` to False.
         Not while writing a terminal state."""
         if not self._cancelled:
             return
