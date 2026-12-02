@@ -18,6 +18,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `split(*weights)` is the summing group for parallel work: its branches divide the reporter's whole range and their
   shares add up (TW-NEST-003); four equal branches at 40, 20, 100 and 80 give 60. A parallel group in part of a range
   is `r.subtask(50, 90).split(1, 1, 1, 1)`.
+- The synchronous calls of a `subtask()` or `split()` child of a synchronous `with operation(...)` (`child.sync.set()`,
+  `progress.sync` inside `with reporter.subtask(...)`) run on the operation's loop at any depth. They no longer run each
+  call on a new event loop, which with `RedisStore` opened a client per call.
 
 ## [0.5.6] - 2026-12-02
 

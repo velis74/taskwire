@@ -128,7 +128,7 @@ class Reporter:
         self._last_yield: float | None = None
         self._rev = 0
         self._cancelled = False
-        self._loop: asyncio.AbstractEventLoop | None = None
+        self._own_loop: asyncio.AbstractEventLoop | None = None
 
         # --- nesting ------------------------------------------------------
         # A child reports a local 0-100 and the parent maps it; the child never learns its range
@@ -180,6 +180,15 @@ class Reporter:
         """Force a store read. Available regardless of `raise_on_cancel` (TW-CANCEL-004)."""
         self._cancelled = bool(await self._store.is_cancelled(self._key))
         return self._cancelled
+
+    @property
+    def _loop(self) -> asyncio.AbstractEventLoop | None:
+        """The operation's loop: a child resolves its root's, so its synchronous calls run there."""
+        return self._parent._loop if self._parent is not None else self._own_loop
+
+    @_loop.setter
+    def _loop(self, loop: asyncio.AbstractEventLoop | None) -> None:
+        self._own_loop = loop
 
     @property
     def sync(self) -> SyncReporter:
