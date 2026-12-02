@@ -107,7 +107,8 @@ the busy dialog of `taskwire/vuetify` offer Cancel by this predicate.
   arrives (the tombstone has expired or the token is unknown).
 
 A refusal resolves at once. Once the request is sent the outcome comes from the operation's
-terminal document, whichever brings it first: the token's own reads or a push. A register read that
+terminal document, whichever brings it first: the token's own reads or a push, also while the
+answer to the request has not arrived. A register read that
 no longer lists the operation, and a 202 that arrives after it has ended, decide nothing: the
 terminal document stays readable for `settings.tombstone_ttl`, so an operation this cancel stopped
 resolves `'cancelled'`. A handle taken from `tw.register` reads its token from the moment it sends

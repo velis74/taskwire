@@ -338,9 +338,10 @@ export class Operation<T> implements PromiseLike<T> {
    * Resolves `'too_late'` at once on a `404`, `409` (`taskwire.already_terminal`,
    * `taskwire.holds_an_uncollected_result`) or `410`; an entry holding a result is released with
    * `dismiss()` (TW-CANCEL-010). Once the request is sent the outcome comes from the token's terminal
-   * document (see `CancelOutcome`), which takes as long as the operation takes to reach its next
-   * progress call; a `close()` meanwhile takes effect when the outcome is known. On a closed handle
-   * it resolves from the last document without a request. Rejects on any other error.
+   * document (see `CancelOutcome`), also while the request is unanswered; it arrives once the
+   * operation reaches its next progress call. A `close()` meanwhile takes effect when the outcome is
+   * known. On a closed handle it resolves from the last document without a request. Rejects on any
+   * other error.
    */
   async cancel(): Promise<CancelOutcome> {
     if (this.#closed) return this.#cancelOutcome() ?? 'too_late';
@@ -353,23 +354,34 @@ export class Operation<T> implements PromiseLike<T> {
     }
   }
 
+  /**
+   * Send the cancel and resolve with the first outcome: a terminal document read while the request
+   * is unanswered decides it as well as one read after the answer (TW-CANCEL-014).
+   */
   async #requestCancel(): Promise<CancelOutcome> {
+    let unsubscribe = (): void => undefined;
+    const decided = new Promise<CancelOutcome>((resolve) => {
+      unsubscribe = this.onChange(() => {
+        const outcome = this.#cancelOutcome();
+        if (outcome !== null) resolve(outcome);
+      });
+    });
+    try {
+      return await Promise.race([decided, this.#sendCancel().then((outcome) => outcome ?? decided)]);
+    } finally {
+      unsubscribe();
+    }
+  }
+
+  /** POST the cancel: `'too_late'` on a lost race, otherwise the outcome the handle holds now. */
+  async #sendCancel(): Promise<CancelOutcome | null> {
     try {
       await this.#host?.cancel(this.token);
     } catch (raised) {
       if (!lostTheRace(raised)) throw raised;
       return 'too_late';
     }
-    const outcome = this.#cancelOutcome();
-    if (outcome !== null) return outcome;
-    return new Promise<CancelOutcome>((resolve) => {
-      const unsubscribe = this.onChange(() => {
-        const decided = this.#cancelOutcome();
-        if (decided === null) return;
-        unsubscribe();
-        resolve(decided);
-      });
-    });
+    return this.#cancelOutcome();
   }
 
   /**

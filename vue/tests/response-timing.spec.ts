@@ -676,6 +676,35 @@ describe('cancel(): a register entry that ends while the answer to its cancel tr
   });
 });
 
+describe('cancel(): a register entry whose accepted cancel is never answered', () => {
+  describe.each(TIMINGS)('reads answer %s', (readTiming) => {
+    it.each<[Ending, CancelOutcome]>([
+      ['cancelled', 'cancelled'],
+      ['done', 'too_late'],
+      ['failed', 'too_late'],
+    ])('the outcome is the end the token reads: %s -> %s', async (ending, expected) => {
+      const { op } = await adopted();
+      server.readTiming = readTiming;
+      server.lostWriteAnswer = 'never';
+      const stop = worker(op.token, ending, ending !== 'cancelled', QUICK_CLEAN_UP_MS);
+      try {
+        const outcome = outcomeOf(op.cancel());
+        await vi.advanceTimersByTimeAsync(DELAYED_MS + 500);
+        server.readTiming = 'immediate';
+        await vi.advanceTimersByTimeAsync(2 * DEFAULT_POLL_SETTINGS.ceilingMs);
+
+        expect(server.cancels).toEqual([op.token]);
+        expect(server.inFlight).toContain(`post ${DEFAULT_BASE_PATH}/${op.token}/cancel`);
+        expect(outcome.state).toBe('resolved');
+        expect(outcome.value).toBe(expected);
+        expect(op.closed).toBe(true);
+      } finally {
+        stop();
+      }
+    });
+  });
+});
+
 /**
  * Where the register drop, the terminal push and the answer to the cancel fall relative to each
  * other: the steps before the answer, then the steps after it. `drop` is a register read that leaves

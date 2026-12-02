@@ -17,9 +17,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `cancellable`, has reported a numeric percent at least once (`Operation.percentReported`, sticky), has not ended
   and holds no uncollected result (TW-CANCEL-013).
 - `Operation.cancel()` resolves with a `CancelOutcome`, `'cancelled'` or `'too_late'` (TW-CANCEL-014). A 404, 409 or
-  410 gives `'too_late'` at once; otherwise it resolves on the operation's terminal document, read or pushed:
-  `'cancelled'` for `cancelled`, `'too_late'` for `done`, `failed`, a parked result or a token that reads 404 before
-  it. A register entry reads its token from the moment it sends the cancel, so neither a register read without the
+  410 gives `'too_late'` at once; otherwise it resolves on the operation's terminal document, read or pushed, also
+  while the request is unanswered: `'cancelled'` for `cancelled`, `'too_late'` for `done`, `failed`, a parked result or
+  a token that reads 404 before it. A register entry reads its token from the moment it sends the cancel, so neither a register read without the
   entry nor a 202 that arrives after the operation ended decides the outcome, and a `close()` while a cancel waits
   takes effect once the outcome is known.
 - `TaskwireOperations`, `TaskwireFooter` and the busy dialog body `TaskwireBusy` offer Cancel by `canCancel`;

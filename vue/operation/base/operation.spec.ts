@@ -217,6 +217,22 @@ describe('cancel() and close() (TW-CANCEL-014)', () => {
     expect(operation.closed).toBe(true);
   });
 
+  it('a terminal document read while the cancel request is unanswered decides the outcome', async () => {
+    const operation = new Operation({
+      token: 'tok',
+      host: { ...hostWith(), cancel: () => new Promise<void>(() => undefined) },
+    });
+    operation.applySnapshot({ rev: 1, progress: progress({ percent: 40 }), dialogs: [] });
+    const outcome = operation.cancel();
+    operation.close();
+    await Promise.resolve();
+    expect(operation.closed).toBe(false);
+
+    operation.applySnapshot({ rev: 2, progress: progress({ state: 'cancelled', percent: 40 }), dialogs: [] });
+    await expect(outcome).resolves.toBe('cancelled');
+    expect(operation.closed).toBe(true);
+  });
+
   it('a token gone before its terminal document arrives is too late', async () => {
     const operation = new Operation({ token: 'tok', host: hostWith() });
     operation.applySnapshot({ rev: 1, progress: progress({ percent: 40 }), dialogs: [] });

@@ -1000,7 +1000,8 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
 - **TW-CANCEL-014** **The TypeScript `Operation.cancel()` MUST resolve with a `CancelOutcome`,
   `'cancelled'` or `'too_late'`.** A `404`, a `409` (`taskwire.already_terminal`,
   `taskwire.holds_an_uncollected_result`) or a `410` MUST resolve `'too_late'` at once. Once the
-  request is sent the outcome MUST come from the token's terminal document, by a read or a push:
+  request is sent the outcome MUST come from the token's terminal document, by a read or a push,
+  whether or not the answer to the request has arrived:
   `'cancelled'` for a `cancelled` document, `'too_late'` for `done`, for `failed` and for a parked
   result. A `failed` operation is never `'cancelled'`: its error stays on `progress.error` and on the
   handle's promise. A register read that leaves the entry out (TW-REG-007) and a `202` that arrives
@@ -1016,6 +1017,7 @@ backplane; TW-BP-002, TW-BP-007 and TW-BP-008 hold unchanged.
   that leaves the entry out and the push of the terminal document. Tests:
   `response-timing.spec.ts::cancel(): a register entry over a socket, every order of the drop, the push and the answer`,
   `response-timing.spec.ts::cancel(): a register entry that ends while the answer to its cancel travels`,
+  `response-timing.spec.ts::cancel(): a register entry whose accepted cancel is never answered`,
   `response-timing.spec.ts::cancel(): a refused cancel at every timing of its answer`,
   `operation.spec.ts::a close() while a cancel waits takes effect once the terminal document decides the outcome`.
 

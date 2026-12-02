@@ -41,6 +41,15 @@ export function httpError(status: number, config: unknown = {}, data: unknown = 
   return error;
 }
 
+/** How long a write's lost answer takes to fail as a network error. */
+export const LOST_ANSWER_MS = 3 * DELAYED_MS;
+
+/**
+ * A write the server applied whose answer does not reach the client: `never` arrives, or fails as a
+ * network error (no `response`) after `LOST_ANSWER_MS`.
+ */
+export type LostAnswer = 'never' | 'network_error';
+
 /** One operation as the server stores it. */
 export interface StoredOperation {
   rev: number;
@@ -105,6 +114,9 @@ export class TimedServer {
   /** Timing of `POST /jobs`. */
   jobTiming: Timing = 'immediate';
 
+  /** Set: a write is applied and its answer is lost this way. */
+  lostWriteAnswer: LostAnswer | null = null;
+
   readErrorStatus = 503;
 
   writeErrorStatus = 500;
@@ -134,6 +146,18 @@ export class TimedServer {
     });
   }
 
+  private async loseAnswer(lost: LostAnswer, config: unknown): Promise<never> {
+    if (lost === 'never') return new Promise<never>(() => undefined);
+    await new Promise((resolve) => {
+      setTimeout(resolve, LOST_ANSWER_MS);
+    });
+    const error: any = new Error('Network Error');
+    error.isAxiosError = true;
+    error.code = 'ERR_NETWORK';
+    error.config = config;
+    throw error;
+  }
+
   private async answer(method: string, url: string, config: any): Promise<any> {
     const { timing, apply } = this.route(method, url, config);
     if (timing === 'error') {
@@ -148,6 +172,8 @@ export class TimedServer {
       await answerAt(timing, null);
       throw raised;
     }
+    if (method !== 'get' && outcome.status < 400 && this.lostWriteAnswer !== null)
+      await this.loseAnswer(this.lostWriteAnswer, config);
     await answerAt(timing, null);
     if (outcome.status >= 400) throw httpError(outcome.status, config, outcome.data ?? null);
     return { status: outcome.status, statusText: 'OK', data: outcome.data, headers: {}, config };
