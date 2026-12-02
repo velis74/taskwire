@@ -118,8 +118,8 @@ async def done() -> None
 async def fail(code: str, message: Text, retryable: bool = False) -> None
 def name_error(code: str, message: Text, retryable: bool = False) -> None
 async def flush() -> None
-def subtask(start: float, end: float) -> Reporter
-def split(*weights: float) -> tuple[Reporter, ...]
+def subtask(start: float, end: float) -> Reporter   # a sequential step placed in [start, end]
+def split(*weights: float) -> tuple[Reporter, ...]  # parallel branches; their percentages add up
 @property token -> str
 @property asking -> bool                         # a question is open on this operation, subtasks too
 @property cancelled -> bool                      # last known, free to poll

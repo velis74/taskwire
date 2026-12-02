@@ -825,7 +825,7 @@ async def test_migrate_namespace_without_a_configured_store_moves_nothing():
 
 # ============================================================ nesting (TW-NEST-*)
 #
-# TW-NEST-004: one contribution entry per child, each commit rewrites one entry.
+# TW-NEST-004: one entry per child, each commit rewrites one entry.
 
 
 @pytest.fixture
@@ -872,25 +872,22 @@ async def test_concurrent_siblings_sum_contributions():
 
 @pytest.mark.usefixtures("_unthrottled")
 async def test_subtask_mapping_composes_recursively():
-    """TW-NEST-002: `r.subtask(10, 25).subtask(50, 100)` covers 17.5-25 of `r`."""
+    """TW-NEST-002: sequential subtasks of `r.subtask(10, 25)` place `r` inside 10-25."""
     store = MemoryStore()
     token = new_token()
     async with operation(token, session="ns", result_kind="k", store=store) as reporter:
         middle = reporter.subtask(10, 25)
         lower = middle.subtask(0, 50)
-        inner = middle.subtask(50, 100)
-
-        await inner.set(percent=100)
-        assert await _percent(store, "ns", token) == pytest.approx(7.5), (
-            "inner owns 7.5 of the root - (25-10) * (100-50)/100 - and filling it contributes exactly that"
-        )
 
         await lower.set(percent=100)
-        assert await _percent(store, "ns", token) == pytest.approx(15.0), (
-            "both halves full fills the parent's whole 15-unit range"
-        )
+        assert await _percent(store, "ns", token) == pytest.approx(17.5), "lower at its end puts middle at 50"
 
-    # With only the lower half reported, the root is at 7.5: `inner` contributes nothing below it.
+        inner = middle.subtask(50, 100)
+        await inner.set(percent=40)
+        assert await _percent(store, "ns", token) == pytest.approx(20.5), "inner at 40 puts middle at 70"
+
+        await inner.set(percent=100)
+        assert await _percent(store, "ns", token) == pytest.approx(25.0), "inner at its end fills middle's range"
 
 
 @pytest.mark.usefixtures("_unthrottled")
@@ -920,7 +917,7 @@ async def test_split_partitions_in_proportion_to_weights():
 
 @pytest.mark.usefixtures("_unthrottled")
 async def test_own_percent_and_children_take_the_larger():
-    """TW-NEST-005: own value when childless, the sum when parented, the larger when both."""
+    """TW-NEST-005: own value when childless, the largest of own value and child entries when parented."""
     store = MemoryStore()
     token = new_token()
     async with operation(token, session="ns", result_kind="k", store=store) as reporter:
@@ -1025,3 +1022,187 @@ async def test_gather_with_split_reporters_do_not_interfere():
         a, b, c = reporter.split(1, 1, 1)
         await asyncio.gather(branch(a, 3), branch(b, 7), branch(c, 5))
         assert await _percent(store, "ns", token) == pytest.approx(100.0)
+
+
+# ============================================================ positional subtask, summing split (TW-NEST-*)
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_subtask_after_own_percent_lands_on_its_end():
+    """TW-NEST-002: `set(50)` then `subtask(50, 90)` moves the root from 50 to 90 as the subtask runs."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        await reporter.set(percent=50)
+        step = reporter.subtask(50, 90)
+
+        await step.set(percent=0)
+        assert await _percent(store, "ns", token) == pytest.approx(50.0)
+        await step.set(percent=50)
+        assert await _percent(store, "ns", token) == pytest.approx(70.0)
+        await step.set(percent=100)
+        assert await _percent(store, "ns", token) == pytest.approx(90.0), "a finished step sits at its end"
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_sequential_subtasks_continue_from_the_previous_end():
+    """TW-NEST-002 / TW-NEST-008: `subtask(0, 50).done()` then `subtask(50, 100)` at 40 puts the root at 70."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        await reporter.subtask(0, 50).done()
+        assert await _percent(store, "ns", token) == pytest.approx(50.0)
+
+        second = reporter.subtask(50, 100)
+        await second.set(percent=40)
+        assert await _percent(store, "ns", token) == pytest.approx(70.0)
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_subtask_moves_its_parent_only_once_it_reports():
+    """TW-NEST-004: steps created up front leave the root where the reporting step puts it."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        pending = reporter.subtask(60, 100)
+        await reporter.set(label=Text(text="starting"))
+        assert await _percent(store, "ns", token) is None, "a silent step does not move the bar"
+
+        load, write = reporter.subtask(0, 30), reporter.subtask(30, 100)
+        await load.set(percent=50)
+        assert await _percent(store, "ns", token) == pytest.approx(15.0)
+        await load.done()
+        assert await _percent(store, "ns", token) == pytest.approx(30.0)
+        await write.set(percent=50)
+        assert await _percent(store, "ns", token) == pytest.approx(65.0)
+        await pending.done()
+        assert await _percent(store, "ns", token) == pytest.approx(100.0)
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_nested_subtask_positions_compose():
+    """TW-NEST-002: `r.subtask(10, 25).subtask(50, 100)` at 0 puts `r` at 17.5, at 100 at 25."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        inner = reporter.subtask(10, 25).subtask(50, 100)
+
+        await inner.set(percent=0)
+        assert await _percent(store, "ns", token) == pytest.approx(17.5)
+        await inner.set(percent=100)
+        assert await _percent(store, "ns", token) == pytest.approx(25.0)
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_split_sums_partial_contributions():
+    """TW-NEST-003 / TW-NEST-006: four equal children at 40, 20, 100 and 80 sum to 60."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        first, second, third, fourth = reporter.split(1, 1, 1, 1)
+        await first.set(percent=40)
+        await second.set(percent=20)
+        await third.set(percent=100)
+        await fourth.set(percent=80)
+        assert await _percent(store, "ns", token) == pytest.approx(60.0)  # 10 + 5 + 25 + 20
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_split_inside_a_positioned_subtask():
+    """TW-NEST-002 / TW-NEST-003: `r.subtask(50, 90).split(1, 1)` with both halves at 50 puts `r` at 70."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        left, right = reporter.subtask(50, 90).split(1, 1)
+
+        await left.set(percent=50)
+        assert await _percent(store, "ns", token) == pytest.approx(60.0)
+        await right.set(percent=50)
+        assert await _percent(store, "ns", token) == pytest.approx(70.0)
+        await left.done()
+        await right.done()
+        assert await _percent(store, "ns", token) == pytest.approx(90.0)
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_concurrent_split_siblings_reach_100_only_when_all_finish():
+    """TW-NEST-006 / TW-NEST-007: siblings under `gather`, the last finishing first, never pin the bar at 100."""
+    store = MemoryStore()
+    token = new_token()
+    final_steps_started = 0
+    seen: list[float | None] = []
+
+    async def branch(own, steps: int) -> None:
+        nonlocal final_steps_started
+        for step in range(steps):
+            if step == steps - 1:
+                final_steps_started += 1
+            await own.set(percent=100.0 * (step + 1) / steps)
+            current = await _percent(store, "ns", token)
+            seen.append(current)
+            if final_steps_started < 4:
+                assert current is not None
+                assert current < 100.0 - 1e-9, f"the bar reached {current} with a sibling still running"
+            await asyncio.sleep(0)
+
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        first, second, third, fourth = reporter.split(1, 1, 1, 1)
+        await asyncio.gather(branch(first, 7), branch(second, 5), branch(third, 3), branch(fourth, 1))
+        assert await _percent(store, "ns", token) == pytest.approx(100.0)
+    assert seen, "every branch read the committed percent"
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_positioned_child_reporting_none_freezes_its_position():
+    """TW-NEST-011: a positioned child reporting `None` keeps its parent where it put it.
+
+    The parent is one branch of a split, so a sibling's later progress shows the branch's value
+    above the root's high-water mark (TW-NEST-010).
+    """
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        branch, sibling = reporter.split(1, 1)
+        step = branch.subtask(20, 60)
+        await step.set(percent=50)
+        assert await _percent(store, "ns", token) == pytest.approx(20.0)  # branch at 40
+
+        await step.set(percent=None)
+        await sibling.set(percent=100)
+        assert await _percent(store, "ns", token) == pytest.approx(70.0), "branch frozen at 40, not 20 or 0"
+
+        await step.done()
+        assert await _percent(store, "ns", token) == pytest.approx(80.0)
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_own_percent_above_its_children_wins():
+    """TW-NEST-005: the reporter's own percent beats a lower child position or split sum."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        await reporter.subtask(0, 50).done()
+        assert await _percent(store, "ns", token) == pytest.approx(50.0)
+
+        await reporter.set(percent=80)
+        assert await _percent(store, "ns", token) == pytest.approx(80.0)
+
+        step = reporter.subtask(50, 75)
+        await step.done()
+        assert await _percent(store, "ns", token) == pytest.approx(80.0), "own 80 beats a child at 75"
+
+        left, _right = reporter.split(1, 1)
+        await left.done()
+        assert await _percent(store, "ns", token) == pytest.approx(80.0), "own 80 beats a split sum of 50"
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_concurrent_positioned_subtasks_combine_by_max():
+    """TW-NEST-005: concurrent `subtask()` children do not add; the furthest position wins."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session="ns", result_kind="k", store=store) as reporter:
+        a = reporter.subtask(0, 100)
+        b = reporter.subtask(0, 100)
+        await asyncio.gather(a.set(percent=30), b.set(percent=60))
+        assert await _percent(store, "ns", token) == pytest.approx(60.0)

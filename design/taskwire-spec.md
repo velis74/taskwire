@@ -273,33 +273,43 @@ adapters to things outside the process, never a capability the core lacks.
 - **TW-PROG-011** Only the root reporter's terminal transition MAY put the operation into a terminal
   state; in practice only `operation()`'s exit calls it.
 
-### 2.6 Nesting and contribution accounting (`TW-NEST-*`)
+### 2.6 Nesting: positioned subtasks and summing groups (`TW-NEST-*`)
 
-- **TW-NEST-001** `subtask(start, end)` MUST return a `Reporter` with the identical API. The callee
-  MUST NOT be able to learn its range.
-- **TW-NEST-002** Mapping MUST compose recursively: `r.subtask(10, 25).subtask(50, 100)` covers
-  17.5–25 of `r`.
-- **TW-NEST-003** `split(*weights)` MUST return one reporter per weight, partitioning the parent's
-  range in proportion to the weights.
-- **TW-NEST-004** Every reporter MUST keep a `contribution` map with one entry per child it handed
-  out. A child with range `[cs, ce]` contributes `(ce - cs) * clamp(local, 0, 100) / 100`. Each
-  commit MUST rewrite exactly that one entry.
-- **TW-NEST-005** A reporter's own local percent MUST be: its last `set(percent=...)` value when it
-  has no children; `sum(contribution.values())` when it has children; and the **larger** of the two
-  when it has both.
+- **TW-NEST-001** `subtask(start, end)` MUST return a `Reporter` with the identical API: a sequential
+  step positioned in the range `[start, end]` of the parent's local 0–100. The callee MUST NOT be able
+  to learn its range.
+- **TW-NEST-002** A `subtask(start, end)` child at local `L` MUST place its parent at
+  `start + (end - start) * clamp(L, 0, 100) / 100`. The mapping MUST compose recursively:
+  `r.subtask(10, 25).subtask(50, 100)` at 100 puts `r` at 25, at 0 at 17.5.
+- **TW-NEST-003** `split(*weights)` MUST return one reporter per weight, forming one summing group for
+  parallel work. Its children partition the reporter's whole 0–100 range in proportion to the weights;
+  a child of width `w` at local `L` contributes `w * clamp(L, 0, 100) / 100`, and the group's value is
+  the sum of its children's contributions: four equal children at 40, 20, 100 and 80 give 60. A parallel
+  group in part of a range is a split of a subtask: `r.subtask(50, 90).split(1, 1, 1, 1)`.
+- **TW-NEST-004** Every reporter MUST keep one entry per child it handed out: a `subtask()` child's
+  position (TW-NEST-002), a `split()` child's contribution to its group (TW-NEST-003). Each commit MUST
+  rewrite exactly that one entry. A `subtask()` child's entry MUST start with its first numeric commit:
+  a child that has not reported a percent does not move its parent, so
+  `load, write = r.subtask(0, 30), r.subtask(30, 100)` with `load` at 50 puts `r` at 15.
+- **TW-NEST-005** A reporter's own local percent MUST be the largest of: its last `set(percent=...)`
+  value, the position of each `subtask()` child, and the sum of each `split()` group. `set(percent=50)`
+  followed by `subtask(50, 90)` at 100 gives 90; `subtask(0, 50)` done followed by `subtask(50, 100)` at
+  40 gives 70. Concurrent `subtask()` children combine by this maximum, not by sum; concurrent work
+  uses `split()`.
 - **TW-NEST-006** Overall percent MUST NOT be last-write-wins. Test:
-  `reporter_test.py::test_concurrent_siblings_sum_contributions` — four equal siblings under
+  `reporter_test.py::test_concurrent_siblings_sum_contributions` — four equal `split()` siblings under
   `asyncio.gather` where the last finishes first must not pin the bar at 100 (a monotonicity
   assertion alone passes on that trace).
-- **TW-NEST-007** The contribution map MUST be mutated under the parent's lock so that any
-  interleaving of concurrent siblings produces the same sum.
-- **TW-NEST-008** `sub.done()` MUST set that child's contribution to its full width `ce - cs`, and
-  MUST NOT put the operation into the `done` state.
-- **TW-NEST-009** A subtask that never calls `done()` MUST leave its contribution wherever it got to.
+- **TW-NEST-007** The child entries MUST be mutated under the parent's lock so that any interleaving
+  of concurrent `split()` siblings produces the same sum.
+- **TW-NEST-008** `sub.done()` MUST set that child's entry to its full value — a `subtask()` child's
+  position to its `end`, a `split()` child's contribution to its full width — and MUST NOT put the
+  operation into the `done` state.
+- **TW-NEST-009** A child that never calls `done()` MUST leave its entry wherever it got to.
 - **TW-NEST-010** A monotonic clamp MUST be applied as a final safety net on the **root's committed**
   percent only. It is not the correctness mechanism.
-- **TW-NEST-011** A child committing `percent=None` MUST freeze that child's contribution at its last
-  known value rather than dropping it to zero. `null` MUST propagate to the committed
+- **TW-NEST-011** A child committing `percent=None` MUST freeze that child's entry at its last known
+  value rather than dropping it to zero. `null` MUST propagate to the committed
   `Progress.percent` only when the *root* reporter's own local percent is `None`.
 - **TW-NEST-012** Values MUST NOT overflow into a sibling's range.
 - **TW-NEST-013** One token MUST produce exactly one register entry and one progress document,
@@ -2115,7 +2125,8 @@ Each of these is violable from more than one place; each names the failure it pr
   and the one-time `result_kind` and `origin_connection` writes. *Prevents:* a label-less web-side
   `done` landing after the worker's real one, and an operation that changes scope halfway through its
   life.
-- **TW-INV-010** A parent stores per-child contributions, never a last-written percent. *Prevents:*
+- **TW-INV-010** A parent stores one entry per child (a subtask's position, a split child's
+  contribution), never a last-written percent. *Prevents:*
   a sibling finishing first pinning the bar at 100 % for three quarters of the work — a bug that
   passes a monotonicity property test.
 - **TW-INV-011** The contextvar binding is reset via its `Token` in a `finally`. *Prevents:*
