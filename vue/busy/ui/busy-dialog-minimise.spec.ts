@@ -60,6 +60,7 @@ afterEach(() => {
   tw.dispose();
   resetTaskwireConfig();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 async function busyFor(key: string): Promise<void> {
@@ -86,6 +87,22 @@ function titleBarButtons() {
   return view.find('.title-bar').findAll('button');
 }
 
+function minimiseButton() {
+  return view.find('.title-bar').get('button[aria-label="Minimise"]');
+}
+
+/** Records what every dialog the modal service opens settles with. */
+function settledWith(): unknown[] {
+  const results: unknown[] = [];
+  const custom = modal.custom.bind(modal);
+  vi.spyOn(modal, 'custom').mockImplementation((...args: Parameters<typeof modal.custom>) => {
+    const dialog = custom(...args);
+    dialog.then((result) => results.push(result));
+    return dialog;
+  });
+  return results;
+}
+
 function press(key: string): void {
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 }
@@ -107,11 +124,13 @@ describe('useBusyDialog: Minimise (TW-PKG-006)', () => {
 
   it('closes the dialog on a click and cancels nothing; it opens again on the next busy period', async () => {
     const cancel = vi.spyOn(tw, 'cancel');
+    const results = settledWith();
     const { stop } = useBusyDialog({ client: tw, component: Body });
     await busyFor('a');
 
-    await titleBarButtons()[0].trigger('click');
+    await minimiseButton().trigger('click');
     await flushPromises();
+    expect(results).toEqual(['minimise']);
     expect(shown()).toBe(0);
     expect(modal.openCount).toBe(0);
     expect(cancel).not.toHaveBeenCalled();
@@ -129,12 +148,16 @@ describe('useBusyDialog: Minimise (TW-PKG-006)', () => {
   });
 
   it('minimises on Escape', async () => {
+    const cancel = vi.spyOn(tw, 'cancel');
+    const results = settledWith();
     const { stop } = useBusyDialog({ client: tw, component: Body });
     await busyFor('a');
     expect(shown()).toBe(1);
 
     press('Escape');
     await flushPromises();
+    expect(results).toEqual(['minimise']);
+    expect(cancel).not.toHaveBeenCalled();
     expect(shown()).toBe(0);
     expect(tw.busy.visible).toBe(true);
 
