@@ -1,7 +1,7 @@
 import { modal, ModalView } from '@dynamicforms/vuetify-modal-form-kit';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, ref } from 'vue';
 import { createVuetify } from 'vuetify';
 
 import { resetTaskwireConfig } from '../../client/config';
@@ -163,6 +163,22 @@ describe('useBusyDialog: Minimise (TW-PKG-006)', () => {
 
     await busyFor('b');
     expect(shown()).toBe(0);
+    stop();
+  });
+
+  it('follows a locale switch while the dialog is open', async () => {
+    const locale = ref('en');
+    const translate = (text: { key: string; text: string }) =>
+      locale.value === 'sl' && text.key === 'taskwire.minimise' ? 'Pomanjšaj' : text.text;
+    const { stop } = useBusyDialog({ client: tw, component: Body, translate });
+    await busyFor('a');
+    expect(minimiseButton().attributes('title')).toBe('Minimise');
+
+    locale.value = 'sl';
+    await flushPromises();
+    const button = view.find('.title-bar').get('button');
+    expect(button.attributes('aria-label')).toBe('Pomanjšaj');
+    expect(button.attributes('title')).toBe('Pomanjšaj');
     stop();
   });
 });

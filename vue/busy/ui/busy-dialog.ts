@@ -180,12 +180,15 @@ export interface BusyDialogOptions {
   showCalls?: boolean;
 }
 
-/** The action that minimises the busy dialog: an icon button in its title bar, run also by Escape. */
+/**
+ * The action that minimises the busy dialog: an icon button in its title bar, run also by Escape. The label is read
+ * on every render, so it follows a locale switch.
+ */
 function minimiseAction(translate: Translate): Action {
   return new Action({
     value: {
       name: 'minimise',
-      label: translate(CAPTIONS.minimise),
+      label: () => translate(CAPTIONS.minimise),
       icon: 'mdi-window-minimize',
       titleBar: true,
       defaultReject: true,
