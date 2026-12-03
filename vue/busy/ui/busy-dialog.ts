@@ -1,3 +1,4 @@
+import { Action } from '@dynamicforms/vuetify-inputs';
 import { modal } from '@dynamicforms/vuetify-modal-form-kit';
 import {
   type Component,
@@ -26,6 +27,7 @@ const CAPTIONS = {
   tryNow: { key: 'taskwire.try_now', text: 'Try now' },
   busy: { key: 'taskwire.busy', text: 'Performing operation' },
   unreachable: { key: 'taskwire.unreachable', text: 'No connection to the server.' },
+  minimise: { key: 'taskwire.minimise', text: 'Minimise' },
 } satisfies Record<string, Text>;
 
 const busyCancels = new WeakMap<Taskwire, CancelRequests>();
@@ -179,6 +181,22 @@ export interface BusyDialogOptions {
 }
 
 /**
+ * The action that minimises the busy dialog: an icon button in its title bar, run also by Escape. The label is read
+ * on every render, so it follows a locale switch.
+ */
+function minimiseAction(translate: Translate): Action {
+  return new Action({
+    value: {
+      name: 'minimise',
+      label: () => translate(CAPTIONS.minimise),
+      icon: 'mdi-window-minimize',
+      titleBar: true,
+      defaultReject: true,
+    },
+  });
+}
+
+/**
  * Show `tw.busy` in one modal, for as long as the caller keeps it (TW-PKG-006).
  *
  * ```ts
@@ -193,8 +211,10 @@ export interface BusyDialogOptions {
  * the busy dialog waits and opens once `openCount` drops to 0; a dialog opened above the busy dialog
  * leaves it open. The body subscribes to `tw.busy` itself, so
  * the props stay the same while the dialog is open. **Try now** is a button of the body: a dialog
- * action settles the dialog when it runs. The kit adds its **Close** action; a dialog the user
- * closes stays closed until `visible` has been false once. `stop()` closes an open dialog and stops
+ * action settles the dialog when it runs. The dialog's one action is **Minimise** (`taskwire.minimise`,
+ * icon `mdi-window-minimize`), drawn in its title bar in place of the close button and run also by
+ * Escape; the actions row is empty. Minimise closes the dialog and cancels nothing; a dialog the user
+ * minimises stays closed until `visible` has been false once. `stop()` closes an open dialog and stops
  * following `tw.busy` and `openCount`; the surrounding effect scope calls it when it ends.
  * A dialog that closes drops its notices.
  */
@@ -223,10 +243,12 @@ export function useBusyDialog(options: BusyDialogOptions = {}): { stop: () => vo
       translate,
       showCalls: options.showCalls ?? false,
     });
+    // Replaces the kit's default Close action; a written set gets no default actions.
+    dialog.props.actions = { minimise: minimiseAction(translate) };
     open = dialog;
     const ended = (): void => {
       if (open !== dialog) return;
-      // Closed by the user, while busy or while a notice is shown.
+      // Minimised by the user, while busy or while a notice is shown.
       open = null;
       dismissed = true;
       cancels.dismissAll();

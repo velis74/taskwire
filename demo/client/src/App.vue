@@ -10,10 +10,10 @@ import axios from 'axios';
 import { connect, type Peer } from 'muxws';
 import { computed, effectScope, onMounted, onScopeDispose, ref, shallowRef } from 'vue';
 
-import { DialogPresenter, type Operation, type PresentDialog, use_taskwire } from 'taskwire';
+import { axiosCallSource, DialogPresenter, type Operation, type PresentDialog, use_taskwire } from 'taskwire';
 import { attachMuxws, detachMuxws } from 'taskwire/muxws';
 import { use_register } from 'taskwire/vue';
-import { TaskwireFooter, TaskwireOperations, useTaskwireDialogs } from 'taskwire/vuetify';
+import { TaskwireFooter, TaskwireOperations, useBusyDialog, useTaskwireDialogs } from 'taskwire/vuetify';
 
 interface Position {
   symbol: string;
@@ -47,6 +47,18 @@ function start(name: string): void {
   tw.run((_token) => axios.post(`/demo/jobs/${name}`), {
     resultKind: `demo.${name}`,
   });
+}
+
+/**
+ * The page's blocking calls: `tw.busy` follows every request of this axios instance, and in the
+ * Vuetify mode `useBusyDialog` shows it.
+ */
+const blockingHttp = axios.create();
+tw.attachCalls(axiosCallSource(blockingHttp));
+
+/** `POST /demo/positions/audit`: four seconds, in the busy dialog. */
+async function audit(): Promise<void> {
+  await blockingHttp.post('/demo/positions/audit');
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -131,7 +143,7 @@ type Ui = 'plain' | 'vuetify';
 const ui = ref<Ui>('plain');
 
 /**
- * A detached scope for `useTaskwireDialogs`, whose teardown needs an active effect scope, which a
+ * A detached scope for `useTaskwireDialogs` and `useBusyDialog`, whose teardown needs an active effect scope, which a
  * click handler does not have; `.stop()` runs the teardown.
  */
 let vuetifyDialogs: ReturnType<typeof effectScope> | null = null;
@@ -144,7 +156,10 @@ function chooseUi(next: Ui): void {
     plainDialogs = null;
     settle(null);
     vuetifyDialogs = effectScope(true);
-    vuetifyDialogs.run(() => useTaskwireDialogs({ client: tw }));
+    vuetifyDialogs.run(() => {
+      useTaskwireDialogs({ client: tw });
+      useBusyDialog({ client: tw });
+    });
   } else {
     vuetifyDialogs?.stop();
     vuetifyDialogs = null;
@@ -279,6 +294,14 @@ function resultText(entry: Operation<unknown>): string | null {
       <button v-for="job in JOBS" :key="job.name" type="button" @click="start(job.name)">
         {{ job.label }}
         <small>{{ job.hint }}</small>
+      </button>
+    </section>
+
+    <!-- A call the page waits for; `useBusyDialog` shows it in the Vuetify mode. -->
+    <section v-if="ui === 'vuetify'" class="jobs">
+      <button type="button" @click="audit()">
+        Audit positions
+        <small>a four-second call, in the busy dialog</small>
       </button>
     </section>
 

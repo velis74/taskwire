@@ -18,7 +18,8 @@ call source and calls `useBusyDialog()`, or renders `tw.busy` its own way.
 
 Each `retry` event a call source reports is one unanswered attempt. A request stops counting as
 unreachable when it settles; its attempts are not reset in between. The user can close the dialog
-with its **Close** button; it then stays closed until `visible` has been false once.
+with **Minimise** in its title bar, or with Escape; the request goes on, and the dialog stays closed
+until `visible` has been false once.
 
 `progressUi: false` lists no request and keeps `visible` false. `unreachable` is reported whatever
 the request's age.
@@ -98,7 +99,7 @@ useBusyDialog();
 ```
 
 Call `useBusyDialog()` once, in the setup of a component that lives as long as the page, with
-`<ModalView />` of `@dynamicforms/vuetify-modal-form-kit` ^0.12.0 mounted. `taskwire/vuetify` also
+`<ModalView />` of `@dynamicforms/vuetify-modal-form-kit` ^0.12.4 mounted. `taskwire/vuetify` also
 imports `@dynamicforms/vuetify-inputs`, which the modal kit requires as well. `viewsetCallSource()` reports
 every proxy call, over REST and muxws, with its repeats; `tw.retryNow()` calls fastapi-viewsets'
 `retryNow()`. A request listed in `tw.busy` is followed under its key as `tw.trackCall()` follows
@@ -121,12 +122,14 @@ and by polling otherwise.
 The body is passed to `modal.custom()` as a component and needs no registration. Its props do not
 change while the dialog is open: the body subscribes to `tw.busy` itself. **Try now** is a button of
 the body rather than a dialog action, because a dialog action settles the dialog when it runs. The
-kit adds its own **Close** action; a dialog the user closes stays closed until `tw.busy.visible` has
-been false once, and the next slow request after that opens it again. The busy dialog opens only
+dialog's one action is **Minimise** (`taskwire.minimise`): an icon button in the title bar in place of
+the close button, also run by Escape, and the actions row is empty. Minimise closes the dialog and
+cancels nothing; a minimised dialog stays closed until `tw.busy.visible` has been false once, and the
+next slow request after that opens it again. The busy dialog opens only
 while the kit's `modal.openCount` is 0: while another dialog is open it waits, and opens as soon as
 the last one closes if `tw.busy.visible` still holds. A dialog opened above the busy dialog leaves
 it open. The notice and button texts
-carry the keys `taskwire.unreachable` and `taskwire.try_now`.
+carry the keys `taskwire.unreachable`, `taskwire.try_now` and `taskwire.minimise`.
 
 The body offers **Cancel** (`taskwire.cancel`) for a request whose operation satisfies
 `canCancel(operation)` (see [Offering a cancel in a UI](./cancellation.md#offering-a-cancel-in-a-ui)):

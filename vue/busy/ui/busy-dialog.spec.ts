@@ -33,9 +33,11 @@ vi.mock('@dynamicforms/vuetify-modal-form-kit', async () => {
         settled = true;
         done(value);
       };
-    }) as Promise<string> & { close: (value: string) => void };
+    }) as Promise<string> & { close: (value: string) => void; props: Record<string, unknown> };
     const close = vi.fn((value: string) => resolve(value));
     promise.close = close;
+    // `useBusyDialog` writes the dialog's actions here.
+    promise.props = {};
     into.push({ title, name, props, options, close, resolve });
     return promise;
   };
@@ -121,12 +123,12 @@ describe('useBusyDialog (TW-PKG-006)', () => {
     expect(kit.opened).toHaveLength(2);
   });
 
-  it('leaves a dialog the user closed closed until tw.busy has been idle once', async () => {
+  it('leaves a dialog the user minimised closed until tw.busy has been idle once', async () => {
     const { stop } = useBusyDialog({ client: tw, component: 'AcmeBusy', title: { text: 'Working' } });
     await busyFor('a');
     expect(kit.opened[0]).toMatchObject({ name: 'AcmeBusy', title: 'Working' });
 
-    kit.opened[0].resolve('close');
+    kit.opened[0].resolve('minimise');
     await vi.advanceTimersByTimeAsync(0);
     await busyFor('b');
     expect(kit.opened).toHaveLength(1);
@@ -476,7 +478,7 @@ describe('TaskwireBusy: cancelling a listed call', () => {
     }
   });
 
-  it('drops the notice of a cancel answered after the user closed the dialog', async () => {
+  it('drops the notice of a cancel answered after the user minimised the dialog', async () => {
     const first = operationWith('first-op');
     const answer = pendingCancel(first);
     const client = liveClient(first);
@@ -484,7 +486,7 @@ describe('TaskwireBusy: cancelling a listed call', () => {
     const firstBody = mount(TaskwireBusy, { props: kit.opened[0].props });
 
     await cancelButtons(firstBody)[0].trigger('click');
-    kit.opened[0].resolve('close');
+    kit.opened[0].resolve('minimise');
     await vi.advanceTimersByTimeAsync(0);
     client.set();
     answer('too_late');

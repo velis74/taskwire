@@ -467,15 +467,17 @@ dismisses it, also after the operation has left the register. It emits `collecte
 `Result` and the operation, and `error` with the error and the operation when a write rejects. It
 renders nothing while the register is empty and no notice is shown.
 
-`taskwire/vuetify` runs on Vuetify 4 (`vuetify` ^4.3.5) and imports `@dynamicforms/vuetify-modal-form-kit` ^0.12.0
+`taskwire/vuetify` runs on Vuetify 4 (`vuetify` ^4.3.5) and imports `@dynamicforms/vuetify-modal-form-kit` ^0.12.4
 and `@dynamicforms/vuetify-inputs` `>=0.17.0 <0.18`, all three optional peers.
 
 `useBusyDialog({ client?, translate?, title?, component?, showCalls? })` opens one modal through
 the modal kit's `custom()`, with the body passed as a component, while `tw.busy.visible` holds and
 closes it when it does not. It opens the dialog only while `modal.openCount` is 0; while `visible`
-still holds and the user has not closed it, it opens as soon as the count drops to 0. A dialog
-opened above it leaves it open. A dialog the user closes stays closed until `visible` has been
-false once. `<TaskwireBusy />` is its default
+still holds and the user has not minimised it, it opens as soon as the count drops to 0. A dialog
+opened above it leaves it open. Its one action is Minimise, an icon button (`mdi-window-minimize`) in
+the title bar in place of the close button, also run by Escape; the actions row is empty. Minimise
+closes the dialog and cancels nothing. A dialog the user minimises stays closed until `visible` has
+been false once. `<TaskwireBusy />` is its default
 body: `busy.label`, a bar for `busy.percent` (indeterminate when `null`), with `show-calls` one row
 per listed call, and while `busy.unreachable` holds a notice with Try now, which calls
 `tw.retryNow()`. A listed call whose operation satisfies `canCancel` gets a Cancel button: in its
@@ -483,15 +485,15 @@ row with `show-calls`, and in the body when `show-calls` is off and that call is
 listed. A cancel answered `'too_late'` shows a notice (`taskwire-busy__too-late`) with the
 operation's title and Dismiss; the dialog stays open after `visible` turns false while a cancel
 waits for its outcome, listed with the operation's title and *Cancelling*
-(`taskwire-busy__cancelling`), or a notice is shown, and closing the dialog drops the notices. `TaskwireBusy`
+(`taskwire-busy__cancelling`), or a notice is shown, and minimising the dialog drops the notices. `TaskwireBusy`
 emits `error` with the error and the operation when a cancel rejects. Options and wiring: [Handling long-running
 requests](../guide/long-running-requests.md#the-frontend-with-fastapi-viewsets).
 
 All five take an optional `client` and `translate`. The three components render unstyled markup
 with `taskwire-footer*`, `taskwire-operations*` and `taskwire-busy*` classes, and `data-state` on
 each row. Captions are `Text`s with the keys `taskwire.cancel`, `taskwire.cancelling`, `taskwire.cancel_too_late`,
-`taskwire.collect`, `taskwire.dismiss`, `taskwire.busy`, `taskwire.unreachable` and
-`taskwire.try_now`, which `translate` receives.
+`taskwire.collect`, `taskwire.dismiss`, `taskwire.busy`, `taskwire.unreachable`, `taskwire.try_now` and
+`taskwire.minimise`, which `translate` receives.
 
 ## The tab rules
 

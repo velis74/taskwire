@@ -35,7 +35,7 @@ vi.mock('@dynamicforms/vuetify-modal-form-kit', async () => {
     let done: (value: string) => void = () => undefined;
     const promise = new Promise<string>((resolve) => {
       done = resolve;
-    }) as Promise<string> & { close: (value: string) => void };
+    }) as Promise<string> & { close: (value: string) => void; props: Record<string, unknown> };
     const resolve = (value: string) => {
       if (!open) return;
       open = false;
@@ -44,6 +44,8 @@ vi.mock('@dynamicforms/vuetify-modal-form-kit', async () => {
     };
     const close = vi.fn((value: string) => resolve(value));
     promise.close = close;
+    // `useBusyDialog` writes the dialog's actions here.
+    promise.props = {};
     openCount.value += 1;
     kit.dialogs.push({ kind, title, name, props, options, close, resolve, isOpen: () => open });
     return promise;
@@ -290,11 +292,11 @@ describe('useBusyDialog with a dialog opened above the busy dialog', () => {
   });
 });
 
-describe('useBusyDialog dismissed by the user', () => {
+describe('useBusyDialog minimised by the user', () => {
   it('stays closed when the stack empties again during the same busy period', async () => {
     const { stop } = useBusyDialog({ client: tw });
     await busyFor('a');
-    busyDialogs()[0].resolve('close');
+    busyDialogs()[0].resolve('minimise');
     await flush();
     expect(modal.openCount).toBe(0);
     await flush();
@@ -316,7 +318,7 @@ describe('useBusyDialog dismissed by the user', () => {
   it('after one idle period defers to an open dialog like a fresh busy period', async () => {
     const { stop } = useBusyDialog({ client: tw });
     await busyFor('a');
-    busyDialogs()[0].resolve('close');
+    busyDialogs()[0].resolve('minimise');
     await flush();
     await settle('a');
 
