@@ -68,6 +68,10 @@ entry that is `queued` or `running` — and it advances on its own when that one
 
 When the selected operation's percentage is `null` the bar is indeterminate.
 
+The footer offers Cancel for the operation it draws while `canCancel(operation)` holds (see
+[Offering a cancel in a UI](./cancellation.md#offering-a-cancel-in-a-ui)); a cancel that arrives too
+late leaves a notice in the footer until the user dismisses it.
+
 ## A list of every operation
 
 ```vue
@@ -80,9 +84,10 @@ import { TaskwireOperations } from 'taskwire/vuetify';
 
 `TaskwireOperations` lists `tw.register` — every shared operation of the namespace and this tab's
 private ones — one row each, with each operation's own bar. Clicking a row selects it, which is the
-operation `TaskwireFooter` draws. A row offers Cancel while the operation runs and holds no result,
-and Collect and Dismiss while it holds one; `collected` passes the released `Result` to the
-application.
+operation `TaskwireFooter` draws. A row offers Cancel while `canCancel(operation)` holds (see
+[Offering a cancel in a UI](./cancellation.md#offering-a-cancel-in-a-ui)), and Collect and Dismiss
+while it holds a result; `collected` passes the released `Result` to the application. A cancel that
+arrives too late leaves a notice row until the user dismisses it.
 
 ## Requests that take a while
 

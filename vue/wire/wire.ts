@@ -270,6 +270,13 @@ export interface Progress {
   originSession: string;
   /** The connection that started it: the private scope (TW-PRIV-003). */
   originConnection: string | null;
+  /**
+   * Whether the running operation acts on a cancel: its resolved `raiseOnCancel`, written when it
+   * opens and fixed for its life (TW-CANCEL-012). Absent or `null` reads as `false`: a `queued`
+   * document and a document from an older writer do not offer a cancel. Parsed and serialised
+   * always as a boolean.
+   */
+  cancellable?: boolean | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -724,6 +731,7 @@ export function parseProgress(raw: unknown): Progress {
     resultKind: optionalString(wire.result_kind, 'progress.result_kind'),
     originSession: optionalString(wire.origin_session, 'progress.origin_session') ?? '',
     originConnection: optionalString(wire.origin_connection, 'progress.origin_connection'),
+    cancellable: readBoolean(wire.cancellable, false),
     createdAt: readTimestamp(wire.created_at, 'progress.created_at'),
     updatedAt: readTimestamp(wire.updated_at, 'progress.updated_at'),
   };
@@ -741,6 +749,7 @@ export function serializeProgress(progress: Progress): unknown {
     result_kind: progress.resultKind ?? null,
     origin_session: progress.originSession,
     origin_connection: progress.originConnection ?? null,
+    cancellable: progress.cancellable ?? false,
     created_at: progress.createdAt,
     updated_at: progress.updatedAt,
   };

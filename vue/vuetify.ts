@@ -22,7 +22,8 @@
  * ## `TaskwireFooter`
  *
  * Draws one selected operation's own percentage, never an aggregate one (TW-REG-013, TW-REG-011).
- * The aggregate beside the bar shows counts and the dominant state.
+ * The aggregate beside the bar shows counts and the dominant state. Cancel for the selected operation
+ * follows `canCancel` (TW-CANCEL-013).
  *
  * The selection is FIFO by default: the oldest entry that is `queued` or `running`, advancing when
  * that one leaves the register.

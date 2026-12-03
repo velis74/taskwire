@@ -9,7 +9,8 @@
  *   leaves `progress` untouched. `rev` is opaque and compared for ordering only (TW-REV-005).
  * - Nothing is persisted (TW-REG-018, TW-INV-016): the handle holds the last document it was handed.
  * - `answer()`, `cancel()`, `collect()` and `dismiss()` go out through the host; a `404`, `409` or
- *   `410` on any of them is a lost race, not an error (TW-DLG-011). `show()`, `hide()` and the
+ *   `410` on any of them is a lost race, not an error (TW-DLG-011). `cancel()` resolves with a
+ *   `CancelOutcome`. `show()`, `hide()` and the
  *   override members are local to this client.
  * - `dialog` is per operation; the client has no global dialog slot or queue (TW-TS-006).
  */
@@ -57,6 +58,16 @@ export class OperationFailed extends Error {
     this.retryable = error?.retryable ?? false;
   }
 }
+
+/**
+ * How a `cancel()` ended. `'cancelled'`: the handle read the terminal `cancelled` document.
+ * `'too_late'`: anything else - the server refused the cancel with a lost race (`409`
+ * `taskwire.already_terminal` or `taskwire.holds_an_uncollected_result`, `404`, `410`), or the
+ * operation ended `done` or `failed`, parked a result, or its token read `404` before a terminal
+ * document arrived. A `failed` operation is never `'cancelled'`: its error is on `progress.error`
+ * and on the handle's promise.
+ */
+export type CancelOutcome = 'cancelled' | 'too_late';
 
 /**
  * Whether a rejected write lost a race rather than failed: `409` (another reader got there first),
@@ -147,7 +158,15 @@ export class Operation<T> implements PromiseLike<T> {
 
   #seen = false;
 
+  #percentReported = false;
+
   #closed = false;
+
+  /** `cancel()` calls waiting for their outcome; `close()` waits for them (TW-CANCEL-014). */
+  #cancelsWaiting = 0;
+
+  /** `close()` ran while a cancel waited for its outcome. */
+  #closeDeferred = false;
 
   /** Whether `release()` has run; it runs once. */
   #released = false;
@@ -261,6 +280,14 @@ export class Operation<T> implements PromiseLike<T> {
     return this.#seen;
   }
 
+  /**
+   * Whether an applied document has carried a numeric `percent`. Sticky: a later indeterminate
+   * stretch (`percent: null`) does not clear it.
+   */
+  get percentReported(): boolean {
+    return this.#percentReported;
+  }
+
   /** Whether `close()` has run. */
   get closed(): boolean {
     return this.#closed;
@@ -305,19 +332,74 @@ export class Operation<T> implements PromiseLike<T> {
   }
 
   /**
-   * Ask for this operation to stop. A request, not a completion (TW-CANCEL-003): cancellation is
-   * cooperative (TW-CANCEL-009), and only the terminal `cancelled` document confirms it.
+   * Ask for this operation to stop. Cancellation is cooperative (TW-CANCEL-009): a `202` is a
+   * request, and only the terminal `cancelled` document confirms it.
    *
-   * Resolves on the `409`s `taskwire.already_terminal` and `taskwire.holds_an_uncollected_result`;
-   * an entry holding a result is released with `dismiss()` (TW-CANCEL-010).
+   * Resolves `'too_late'` at once on a `404`, `409` (`taskwire.already_terminal`,
+   * `taskwire.holds_an_uncollected_result`) or `410`; an entry holding a result is released with
+   * `dismiss()` (TW-CANCEL-010). Once the request is sent the outcome comes from the token's terminal
+   * document (see `CancelOutcome`), also while the request is unanswered; it arrives once the
+   * operation reaches its next progress call. A `close()` meanwhile takes effect when the outcome is
+   * known. On a closed handle it resolves from the last document without a request. Rejects on any
+   * other error while the handle holds no outcome.
    */
-  async cancel(): Promise<void> {
-    if (this.#closed) return;
+  async cancel(): Promise<CancelOutcome> {
+    if (this.#closed) return this.#cancelOutcome() ?? 'too_late';
+    this.#cancelsWaiting += 1;
+    try {
+      return await this.#requestCancel();
+    } finally {
+      this.#cancelsWaiting -= 1;
+      if (this.#cancelsWaiting === 0 && this.#closeDeferred) this.#close();
+    }
+  }
+
+  /**
+   * Send the cancel and resolve with the first outcome: a terminal document read while the request
+   * is unanswered decides it as well as one read after the answer (TW-CANCEL-014).
+   */
+  async #requestCancel(): Promise<CancelOutcome> {
+    let unsubscribe = (): void => undefined;
+    const decided = new Promise<CancelOutcome>((resolve) => {
+      unsubscribe = this.onChange(() => {
+        const outcome = this.#cancelOutcome();
+        if (outcome !== null) resolve(outcome);
+      });
+    });
+    try {
+      return await Promise.race([decided, this.#sendCancel().then((outcome) => outcome ?? decided)]);
+    } finally {
+      unsubscribe();
+    }
+  }
+
+  /**
+   * POST the cancel: `'too_late'` on a lost race, otherwise the outcome the handle holds now. A
+   * failed request rejects only while the handle holds no outcome.
+   */
+  async #sendCancel(): Promise<CancelOutcome | null> {
     try {
       await this.#host?.cancel(this.token);
     } catch (raised) {
-      if (!lostTheRace(raised)) throw raised;
+      if (lostTheRace(raised)) return 'too_late';
+      const held = this.#cancelOutcome();
+      if (held === null) throw raised;
+      return held;
     }
+    return this.#cancelOutcome();
+  }
+
+  /**
+   * The outcome a cancel has from what the handle holds now; `null` while the operation runs. A
+   * handle closes without a terminal document only when its token reads `404` (`markGone()`).
+   */
+  #cancelOutcome(): CancelOutcome | null {
+    const progress = this.#progress;
+    if (progress?.state === 'cancelled') return 'cancelled';
+    if (this.#closed) return 'too_late';
+    if (progress === null) return null;
+    if (isTerminal(progress) || (progress.result ?? null) !== null) return 'too_late';
+    return null;
   }
 
   /**
@@ -394,9 +476,19 @@ export class Operation<T> implements PromiseLike<T> {
 
   /**
    * Stop watching: releases the poller and disables the four writes. Automatic on a terminal state;
-   * idempotent. `show`, `hide` and the override map keep working.
+   * idempotent. `show`, `hide` and the override map keep working. While a `cancel()` waits for its
+   * outcome the handle stays open and closes once the outcome is known, also while the request is
+   * unanswered (TW-CANCEL-014).
    */
   close(): void {
+    if (this.#cancelsWaiting > 0) {
+      this.#closeDeferred = true;
+      return;
+    }
+    this.#close();
+  }
+
+  #close(): void {
     if (this.#closed) return;
     this.#closed = true;
     if (!this.#released) {
@@ -422,6 +514,7 @@ export class Operation<T> implements PromiseLike<T> {
     if (snapshot.rev <= this.#rev) return false;
     this.#rev = snapshot.rev;
     this.#progress = snapshot.progress;
+    if ((snapshot.progress.percent ?? null) !== null) this.#percentReported = true;
     // Dialogs are applied by id, not gated by `rev` (TW-REV-006, TW-INV-004), and never reopened
     // (TW-REV-007): a read sent before this client's answer landed still carries the question open.
     if (snapshot.dialogs !== undefined) this.#dialogs = snapshot.dialogs.map((dialog) => this.#monotonic(dialog));
@@ -483,7 +576,7 @@ export class Operation<T> implements PromiseLike<T> {
       if (progress.state === 'done') this.#settle(() => this.#resolve?.(undefined as T));
       else this.#settle(() => this.#reject?.(new OperationFailed(this.token, progress)));
     }
-    this.close();
+    this.#close();
   }
 
   /**
@@ -493,7 +586,7 @@ export class Operation<T> implements PromiseLike<T> {
   markGone(): void {
     this.#settle(() => this.#reject?.(new OperationGone(this.token)));
     this.#withdrawOpenDialogs();
-    this.close();
+    this.#close();
   }
 
   /**
@@ -502,7 +595,7 @@ export class Operation<T> implements PromiseLike<T> {
    */
   departed(): void {
     this.#withdrawOpenDialogs();
-    this.close();
+    this.#close();
   }
 
   /**
@@ -511,7 +604,7 @@ export class Operation<T> implements PromiseLike<T> {
    */
   dropSilently(): void {
     this.#settle(() => this.#resolve?.(undefined as T));
-    this.close();
+    this.#close();
   }
 
   #settle(action: () => void): void {
@@ -523,4 +616,16 @@ export class Operation<T> implements PromiseLike<T> {
   #notify(): void {
     this.#listeners.forEach((listener) => listener(this));
   }
+}
+
+/**
+ * Whether a UI offers a cancel for `operation`: its document has been read, it acts on a cancel
+ * (`progress.cancellable`), it has reported a numeric percent at least once (`percentReported`), it
+ * is not terminal, it holds no uncollected result, and the handle is open.
+ */
+export function canCancel<T>(operation: Operation<T>): boolean {
+  const progress = operation.progress;
+  if (progress === null || operation.closed) return false;
+  if (progress.cancellable !== true || !operation.percentReported) return false;
+  return !isTerminal(progress) && (progress.result ?? null) === null;
 }

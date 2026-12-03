@@ -87,6 +87,9 @@ export class Taskwire implements OperationHost, RegisterClient {
 
   private readonly pollers = new Map<string, TokenPoller>();
 
+  /** Unanswered cancels by token, on a register entry whose poller a cancel attached. */
+  private readonly cancelPollers = new Map<string, number>();
+
   private transport: ClientTransport | null = null;
 
   /** What has to be undone when the transport goes away: its envelope feed and its health listener. */
@@ -469,13 +472,51 @@ export class Taskwire implements OperationHost, RegisterClient {
    * POST cancel for `token` over the chosen transport, then read the token and the register. A
    * `202` is a request, not a completion (TW-CANCEL-003); no local state changes (TW-CANCEL-001).
    * Throws on any non-2xx.
+   *
+   * Before the request a handle without a poller of its own (a register entry) gets one: the
+   * register leaves out a terminal entry, so only a read of the token brings the terminal document
+   * that `Operation.cancel()` resolves on, whichever arrives first of the answer, the register read
+   * and the push (TW-CANCEL-014). A rejected request gives that poller back: the entry is read by
+   * the register again and closes when the register leaves it out.
    */
   async cancel(token: string): Promise<void> {
+    const handle = this.handles.get(token);
+    if (handle !== undefined && !handle.closed && !this.pollers.has(token)) {
+      this.registerState.noteOwnPoller(token);
+      this.pollerFor(token).attachReadHandle(handle);
+      this.cancelPollers.set(token, 0);
+    }
+    const unanswered = this.cancelPollers.get(token);
+    if (unanswered !== undefined) this.cancelPollers.set(token, unanswered + 1);
     try {
       await this.calls.cancel(token);
+      // Accepted: the handle keeps its poller until the terminal document.
+      this.cancelPollers.delete(token);
+    } catch (raised) {
+      this.giveBackCancelPoller(token);
+      throw raised;
     } finally {
       this.noteWrite(token);
     }
+  }
+
+  /**
+   * The last unanswered cancel on `token` was rejected: detach the poller the first one attached and
+   * hand the entry back to the register (TW-REG-002).
+   */
+  private giveBackCancelPoller(token: string): void {
+    const unanswered = this.cancelPollers.get(token);
+    if (unanswered === undefined) return;
+    if (unanswered > 1) {
+      this.cancelPollers.set(token, unanswered - 1);
+      return;
+    }
+    this.cancelPollers.delete(token);
+    const handle = this.handles.get(token);
+    const poller = this.pollers.get(token);
+    if (handle === undefined || handle.closed || poller === undefined) return;
+    poller.detachHandle();
+    this.registerState.returnOwnPoller(token, handle);
   }
 
   /**

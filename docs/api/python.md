@@ -73,6 +73,11 @@ and the release ends it (see [Collectable results](../guide/results.md)).
 `token=None` yields an `InertReporter`: `set()` and `done()` write nothing on it, while `ask()` and
 `set_result()` raise `ValueError`. A `session_resolver` that returned `None` yields one too.
 
+Entering also writes `progress.cancellable`: `raise_on_cancel` when given, else
+`settings.raise_on_cancel`. The value is fixed for the operation's life; a later
+`set(raise_on_cancel=...)` does not rewrite it. A UI offers a cancel only for a `cancellable`
+operation (see [Cancellation](../guide/cancellation.md#offering-a-cancel-in-a-ui)).
+
 `connection` fixes `origin_connection` for the operation's whole life; a private operation's
 progress is pushed to that connection only. `store` runs the operation against a store other than
 the configured one, and `clock` replaces the monotonic clock the throttle reads.
@@ -167,7 +172,7 @@ The wire documents are dataclasses in `taskwire.models`, each with `to_dict()` a
 | `DialogRequest` | `id` (this asking, server-minted), `dialog_id` (which question), `buttons`, `inputs`, `params`, `state: DialogState`, `created_at`, `reply: DialogReply` |
 | `DialogReply` | `button`, `values`: what a client sends |
 | `DialogAnswer` | `button`, `values`: what `ask()` returns |
-| `Progress` | `state: ProgressState`, `percent`, `title`, `label`, `icon`, `data`, `error`, `result`, `result_kind`, `origin_session`, `origin_connection`, `created_at`, `updated_at`; properties `is_terminal`, `is_shared` (a `result_kind` is declared) |
+| `Progress` | `state: ProgressState`, `percent`, `title`, `label`, `icon`, `data`, `error`, `result`, `result_kind`, `origin_session`, `origin_connection`, `cancellable = False` (absent reads `False`), `created_at`, `updated_at`; properties `is_terminal`, `is_shared` (a `result_kind` is declared) |
 | `Snapshot` | `token`, `rev`, `progress`, `dialogs`, `cancel_requested`, `server_time`, `poll_after_ms`, `v`; properties `open_dialogs`, `needs_attention` (an open dialog or an uncollected result) |
 | `OperationSummary` | one register row: `token`, `snapshot`, `result_kind`, `origin_session`, `result`, `needs_attention`, `progress_delivery` |
 | `Aggregate` | `state`, `data` (`total`, `queued`, `running`, `waiting_input`), `title`, `label`, `updated_at`; no `percent` |

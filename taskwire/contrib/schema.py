@@ -182,6 +182,11 @@ class Progress(BaseModel):
     origin_connection: str | None = Field(
         default=None, description="The socket connection that started the operation, or `null`."
     )
+    cancellable: bool = Field(
+        default=False,
+        description="Whether the operation stops on a cancel request: its `raise_on_cancel`, fixed when it starts "
+        "running. `false` while `queued` and when absent.",
+    )
     created_at: str = Field(description=f"When the operation was started. {_TIMESTAMP}")
     updated_at: str = Field(description=f"When the document last changed. {_TIMESTAMP}")
 

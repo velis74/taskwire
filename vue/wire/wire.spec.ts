@@ -321,6 +321,17 @@ describe('absent and null are the same thing (TW-CORE-010)', () => {
     expect(parseProgress({ ...(snapshot.progress as WireObject), origin_session: null }).originSession).toBe('');
   });
 
+  it('reads an absent or null cancellable as false, so an older document offers no cancel', () => {
+    const progress = document('snapshot-v2-wall-clock-rev.json').progress as WireObject;
+    const absent = { ...progress };
+    delete absent.cancellable;
+    expect(parseProgress(absent).cancellable).toBe(false);
+    expect(parseProgress({ ...progress, cancellable: null }).cancellable).toBe(false);
+    const cancellable = parseProgress({ ...progress, cancellable: true });
+    expect(cancellable.cancellable).toBe(true);
+    expect((serializeProgress(cancellable) as WireObject).cancellable).toBe(true);
+  });
+
   it('reads a null percent and an absent one as one indeterminate progress', () => {
     const nulled = parseProgress(document('progress-percent-null.json'));
     const absent = parseProgress(document('progress-percent-absent.json'));
@@ -511,6 +522,7 @@ describe('shape invariants of §3', () => {
       updatedAt: '2026-08-11T09:15:00.000Z',
     }) as WireObject;
     expect(Object.keys(serialized).sort()).toEqual([
+      'cancellable',
       'created_at',
       'data',
       'origin_connection',

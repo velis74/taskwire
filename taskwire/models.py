@@ -499,6 +499,10 @@ class Progress:
     rewritten (TW-PROG-006): an operation is private or shared from start to finish, and there is no
     promotion rule. `state` is never written by a caller - it is derived from lifecycle events and
     from nothing else (TW-PROG-012).
+
+    `cancellable` is the operation's resolved `raise_on_cancel`, written when `operation()` opens and
+    unchanged after (TW-CANCEL-012). An absent field and a `queued` document opened by
+    `mark_queued()` read `False`: a UI offers no cancel for an operation that may not stop on one.
     """
 
     state: ProgressState = ProgressState.QUEUED
@@ -512,6 +516,7 @@ class Progress:
     result_kind: str | None = None
     origin_session: str = ""
     origin_connection: str | None = None
+    cancellable: bool = False
     created_at: str = field(default_factory=now_iso)
     updated_at: str = field(default_factory=now_iso)
 
@@ -524,6 +529,7 @@ class Progress:
             "result_kind": self.result_kind,
             "origin_session": self.origin_session,
             "origin_connection": self.origin_connection,
+            "cancellable": self.cancellable,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -554,6 +560,7 @@ class Progress:
             result_kind=raw.get("result_kind"),
             origin_session=raw.get("origin_session") or "",
             origin_connection=raw.get("origin_connection"),
+            cancellable=bool(raw.get("cancellable") or False),
             created_at=raw.get("created_at") or now_iso(),
             updated_at=raw.get("updated_at") or now_iso(),
         )

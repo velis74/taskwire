@@ -354,6 +354,21 @@ async def test_error_survives_a_round_trip(make_store: StoreFactory) -> None:
     assert "Traceback" not in str(snapshot.progress.error.message.to_dict())
 
 
+async def test_cancellable_survives_a_round_trip(make_store: StoreFactory) -> None:
+    """TW-CANCEL-012: `cancellable` reaches a reader as the operation wrote it."""
+    store = make_store()
+    for cancellable in (True, False):
+        k = make_key(NS, f"cancellable-{cancellable}")
+        progress = _progress()
+        progress.cancellable = cancellable
+        await store.commit(k, progress, 60)
+        await store.commit(k, progress, 60)
+
+        snapshot = await store.snapshot(k)
+        assert snapshot is not None
+        assert snapshot.progress.cancellable is cancellable
+
+
 async def test_list_operations_includes_a_private_operation_only_while_it_asks(
     make_store: StoreFactory,
 ) -> None:
@@ -430,6 +445,7 @@ CHECKS: tuple[Callable[[StoreFactory], Awaitable[None]], ...] = (
     test_terminal_commit_leaves_the_register_and_stays_readable,
     test_terminal_document_can_still_be_dropped,
     test_error_survives_a_round_trip,
+    test_cancellable_survives_a_round_trip,
 )
 """Every check, in a stable order. Import and run them all, or pick one to debug against."""
 

@@ -47,10 +47,10 @@ describe('the vue composables (§5.5)', () => {
     expect(bound.isDone.value).toBe(true);
     expect(bound.isRunning.value).toBe(false);
 
-    // With no open question `answer` sends nothing; a cancel resolves without moving any state
-    // (TW-CANCEL-003).
+    // With no open question `answer` sends nothing; a cancel of an ended operation is too late and
+    // moves no state (TW-CANCEL-003).
     await expect(bound.answer('yes', { overwrite: true })).resolves.toBeUndefined();
-    await expect(bound.cancel()).resolves.toBeUndefined();
+    await expect(bound.cancel()).resolves.toBe('too_late');
 
     // The object form carries the same token, and takes the client's coordinates beside it.
     const explicit = use_operation({ token, basePath: DEFAULT_BASE_PATH, axiosInstance: server.http });

@@ -3,7 +3,7 @@ import { computed, type ComputedRef, type Ref, shallowRef } from 'vue';
 import type { TaskwireOptions } from '../../client/types';
 import { clientFor, untilScopeEnds } from '../../ui/scope';
 import { ACTIVE_STATES, type DialogRequest, type Progress } from '../../wire/wire';
-import type { Operation } from '../base/operation';
+import type { CancelOutcome, Operation } from '../base/operation';
 
 /** What `use_operation` needs: a token, and optionally which client to read it through. */
 export interface UseOperationOptions extends TaskwireOptions {
@@ -24,8 +24,8 @@ export interface OperationBinding {
   isDone: ComputedRef<boolean>;
   /** Answer `dialog` with one of its buttons. Resolves when another tab answered first (TW-DLG-011). */
   answer(button: string, values?: Record<string, unknown>): Promise<void>;
-  /** Ask for a cancel; only the terminal state confirms it (TW-CANCEL-003). */
-  cancel(): Promise<void>;
+  /** Ask for a cancel; resolves with the outcome once the terminal state decides it (TW-CANCEL-014). */
+  cancel(): Promise<CancelOutcome>;
 }
 
 /**

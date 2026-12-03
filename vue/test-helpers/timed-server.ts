@@ -33,13 +33,22 @@ export function answerAt<T>(timing: Timing, value: T, reason: unknown = new Erro
 }
 
 /** An axios error with `response.status`, as the client reads one. */
-export function httpError(status: number, config: unknown = {}): Error {
+export function httpError(status: number, config: unknown = {}, data: unknown = null): Error {
   const error: any = new Error(`Request failed with status code ${status}`);
   error.isAxiosError = true;
   error.config = config;
-  error.response = { status, statusText: 'Error', data: null, headers: {}, config };
+  error.response = { status, statusText: 'Error', data, headers: {}, config };
   return error;
 }
+
+/** How long a write's lost answer takes to fail as a network error. */
+export const LOST_ANSWER_MS = 3 * DELAYED_MS;
+
+/**
+ * A write the server applied whose answer does not reach the client: `never` arrives, or fails as a
+ * network error (no `response`) after `LOST_ANSWER_MS`.
+ */
+export type LostAnswer = 'never' | 'network_error';
 
 /** One operation as the server stores it. */
 export interface StoredOperation {
@@ -77,6 +86,11 @@ export function openDialogWire(id: string): WireObject {
   };
 }
 
+/** The `ApiErrorBody` of a refused write (TW-REST-015). */
+export function errorBody(code: string): WireObject {
+  return { detail: code.replace(/_/g, ' '), detail_code: `taskwire.${code}`, detail_params: {}, field_errors: {} };
+}
+
 /** A `Result` wire document. */
 export const RESULT_WIRE: WireObject = { kind: 'acme.report', value: { rows: 3 } };
 
@@ -99,6 +113,9 @@ export class TimedServer {
 
   /** Timing of `POST /jobs`. */
   jobTiming: Timing = 'immediate';
+
+  /** Set: a write is applied and its answer is lost this way. */
+  lostWriteAnswer: LostAnswer | null = null;
 
   readErrorStatus = 503;
 
@@ -129,6 +146,18 @@ export class TimedServer {
     });
   }
 
+  private async loseAnswer(lost: LostAnswer, config: unknown): Promise<never> {
+    if (lost === 'never') return new Promise<never>(() => undefined);
+    await new Promise((resolve) => {
+      setTimeout(resolve, LOST_ANSWER_MS);
+    });
+    const error: any = new Error('Network Error');
+    error.isAxiosError = true;
+    error.code = 'ERR_NETWORK';
+    error.config = config;
+    throw error;
+  }
+
   private async answer(method: string, url: string, config: any): Promise<any> {
     const { timing, apply } = this.route(method, url, config);
     if (timing === 'error') {
@@ -143,8 +172,10 @@ export class TimedServer {
       await answerAt(timing, null);
       throw raised;
     }
+    if (method !== 'get' && outcome.status < 400 && this.lostWriteAnswer !== null)
+      await this.loseAnswer(this.lostWriteAnswer, config);
     await answerAt(timing, null);
-    if (outcome.status >= 400) throw httpError(outcome.status, config);
+    if (outcome.status >= 400) throw httpError(outcome.status, config, outcome.data ?? null);
     return { status: outcome.status, statusText: 'OK', data: outcome.data, headers: {}, config };
   }
 
@@ -162,13 +193,26 @@ export class TimedServer {
   commit(token: string, state: string, over: WireObject = {}): void {
     const stored = this.mustGet(token);
     stored.rev += 1;
-    stored.progress = progressWire(state, { result_kind: stored.progress.result_kind, ...over });
+    stored.progress = progressWire(state, {
+      result_kind: stored.progress.result_kind,
+      // Written once when the operation opens, then fixed (TW-CANCEL-012).
+      ...(stored.progress.cancellable === undefined ? {} : { cancellable: stored.progress.cancellable }),
+      ...over,
+    });
     if (['done', 'failed', 'cancelled'].includes(state)) {
       stored.dialogs = stored.dialogs.map((dialog) =>
         dialog.state === 'open' ? { ...dialog, state: 'cancelled' } : dialog,
       );
     }
   }
+
+  /** Drop the document of `token`: a read answers `404`, as after its tombstone expired. */
+  remove(token: string): void {
+    this.operations.delete(token);
+  }
+
+  /** The cancels the server accepted with `202`, as `token`. */
+  readonly cancels: string[] = [];
 
   /** Put an open question on `token` and bump `rev`. */
   ask(token: string, id: string): void {
@@ -272,7 +316,15 @@ export class TimedServer {
           return { status: 204 };
         }
         if (action === 'cancel') {
+          // TW-CANCEL-010 and the tombstone: an ended operation refuses the cancel.
+          if (['done', 'failed', 'cancelled'].includes(String(stored.progress.state))) {
+            return { status: 409, data: errorBody('already_terminal') };
+          }
+          if (stored.progress.result !== undefined && stored.progress.result !== null) {
+            return { status: 409, data: errorBody('holds_an_uncollected_result') };
+          }
           stored.cancelRequested = true;
+          this.cancels.push(token);
           return { status: 202 };
         }
         // collect and dismiss: the release writes the terminal `done`.

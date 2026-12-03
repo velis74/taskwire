@@ -444,3 +444,193 @@ async def test_request_cancel_on_a_gone_document_is_harmless():
     assert await store.request_cancel(make_key(NS, new_token())) == 0
     assert await store.is_cancelled(make_key(NS, new_token())) is False
     assert await store.resolve_dialog(make_key(NS, new_token()), "d", DialogReply(button="ok")) is not None
+
+
+# ------------------------------------------------------------------ cancellable
+
+
+async def _cancellable_of(store: MemoryStore, token: str) -> bool:
+    snapshot = await store.snapshot(make_key(NS, token))
+    assert snapshot is not None, "the operation's document is readable"
+    return snapshot.progress.cancellable
+
+
+@pytest.mark.usefixtures("_unthrottled")
+@pytest.mark.parametrize(
+    ("configured", "per_operation", "expected"),
+    [
+        pytest.param(True, None, True, id="settings-true"),
+        pytest.param(False, None, False, id="settings-false"),
+        pytest.param(True, False, False, id="operation-false-beats-settings-true"),
+        pytest.param(False, True, True, id="operation-true-beats-settings-false"),
+    ],
+)
+async def test_the_opening_write_records_the_resolved_raise_on_cancel(configured, per_operation, expected):
+    """The document's `cancellable` is the operation's resolved `raise_on_cancel`: the operation's own
+    value when it has one, else `settings.raise_on_cancel`."""
+    store = MemoryStore()
+    token = new_token()
+    previous = settings.raise_on_cancel
+    settings.raise_on_cancel = configured
+    try:
+        keywords = {} if per_operation is None else {"raise_on_cancel": per_operation}
+        async with operation(token, session=NS, result_kind="k", store=store, **keywords) as reporter:
+            assert await _cancellable_of(store, token) is expected
+            await reporter.set(percent=10)
+            assert await _cancellable_of(store, token) is expected
+    finally:
+        settings.raise_on_cancel = previous
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_cancellable_is_fixed_for_the_life_of_the_operation():
+    """TW-CANCEL-012: neither a later change of `settings.raise_on_cancel` nor a per-call
+    `raise_on_cancel` changes what the document says."""
+    store = MemoryStore()
+    token = new_token()
+    previous = settings.raise_on_cancel
+    settings.raise_on_cancel = True
+    try:
+        async with operation(token, session=NS, result_kind="k", store=store) as reporter:
+            settings.raise_on_cancel = False
+            await reporter.set(percent=20)
+            await reporter.set(percent=30, raise_on_cancel=False)
+            assert await _cancellable_of(store, token) is True
+            child = reporter.subtask(30.0, 60.0)
+            await child.set(percent=50)
+            assert await _cancellable_of(store, token) is True
+    finally:
+        settings.raise_on_cancel = previous
+
+
+@pytest.mark.usefixtures("_unthrottled", "_raising_default")
+async def test_the_terminal_document_keeps_cancellable():
+    """The terminal write does not drop the field."""
+    store = MemoryStore()
+    token = new_token()
+    async with operation(token, session=NS, result_kind="k", store=store) as reporter:
+        await reporter.set(percent=100)
+    snapshot = await store.snapshot(make_key(NS, token))
+    assert snapshot is not None
+    assert snapshot.progress.state is ProgressState.DONE
+    assert snapshot.progress.cancellable is True
+
+
+@pytest.mark.usefixtures("_unthrottled", "_raising_default")
+async def test_a_queued_document_is_not_cancellable_until_the_operation_opens():
+    """`mark_queued()` knows nothing of the executor's `raise_on_cancel`; the operation writes
+    `cancellable` when it opens over the queued document."""
+    store = MemoryStore()
+    token = new_token()
+    await taskwire.mark_queued(token, session=NS, result_kind="k", store=store)
+    assert await _cancellable_of(store, token) is False
+
+    async with operation(token, session=NS, result_kind="k", store=store):
+        assert await _cancellable_of(store, token) is True
+
+
+@pytest.mark.usefixtures("_unthrottled", "_raising_default")
+async def test_the_published_progress_carries_cancellable_on_the_wire():
+    """Every pushed `progress` body carries `cancellable` under its wire name."""
+    store = MemoryStore()
+    token = new_token()
+    seen: list = []
+
+    class Recorder(taskwire.TaskwireTransport):
+        async def notify(self, session: str, envelope: taskwire.Envelope) -> None:  # noqa: ARG002
+            seen.append(envelope)
+
+    configure(store=store, transport=Recorder())
+    try:
+        async with operation(token, session=NS, result_kind="k", store=store, raise_on_cancel=False) as reporter:
+            await reporter.set(percent=40)
+    finally:
+        reset_configuration()
+
+    progress = [e.body for e in seen if e.kind is EnvelopeKind.PROGRESS]
+    assert progress, "the operation published progress"
+    assert all(body.get("cancellable") is False for body in progress), progress
+
+
+def test_the_synchronous_form_records_cancellable():
+    """The `with operation()` form (Celery) writes the field as the `async with` form does."""
+    store = MemoryStore()
+    token = new_token()
+    previous = settings.raise_on_cancel
+    settings.raise_on_cancel = False
+    try:
+        with operation(token, session=NS, result_kind="k", store=store):
+            pass
+    finally:
+        settings.raise_on_cancel = previous
+    snapshot = asyncio.run(store.snapshot(make_key(NS, token)))
+    assert snapshot is not None
+    assert snapshot.progress.cancellable is False
+
+
+def test_an_absent_cancellable_parses_as_false():
+    """A document written before the field existed is not cancellable; an explicit `null` reads the
+    same (TW-CORE-010)."""
+    from taskwire.models import Progress
+
+    document = {
+        "state": "running",
+        "percent": 10,
+        "result_kind": "k",
+        "origin_session": NS,
+        "origin_connection": None,
+        "created_at": "2026-01-01T00:00:00.000Z",
+        "updated_at": "2026-01-01T00:00:00.000Z",
+    }
+    assert Progress.from_dict(document).cancellable is False
+    assert Progress.from_dict({**document, "cancellable": None}).cancellable is False
+    parsed = Progress.from_dict({**document, "cancellable": True})
+    assert parsed.cancellable is True
+    assert parsed.to_dict()["cancellable"] is True
+
+
+@pytest.mark.usefixtures("_unthrottled")
+async def test_a_non_cancellable_operation_still_accepts_a_cancel(configured_store):
+    """`cancellable` only tells a UI whether to offer the button; the endpoint answers `202` and sets
+    the flag either way (TW-CANCEL-001)."""
+    store = configured_store
+    token = new_token()
+    async with operation(token, session=NS, result_kind="k", store=store, raise_on_cancel=False) as reporter:
+        await reporter.set(percent=10)
+        status, payload = await request_cancel(Client(session=NS), token)
+        assert status == 202, payload
+        assert await store.is_cancelled(make_key(NS, token)) is True
+        await reporter.set(percent=20)  # does not raise: the operation said so
+
+
+@pytest.mark.usefixtures("_unthrottled")
+@pytest.mark.parametrize("ending", ["done", "failed", "cancelled", "result"])
+async def test_a_cancel_that_arrives_after_the_end_is_409(configured_store, ending):
+    """A cancel that reaches the server after the operation ended is `409`: `already_terminal` for a
+    terminal one, `holds_an_uncollected_result` for a parked result (TW-CANCEL-010). The client reads
+    either as too late."""
+    from taskwire.models import Result
+
+    store = configured_store
+    token = new_token()
+
+    async def run() -> None:
+        async with operation(token, session=NS, result_kind="k", store=store, raise_on_cancel=True) as reporter:
+            await reporter.set(percent=50)
+            if ending == "failed":
+                raise RuntimeError("boom")
+            if ending == "cancelled":
+                raise OperationCancelled
+            if ending == "result":
+                await reporter.set_result(Result.panel("k", value=1))
+
+    if ending in {"done", "result"}:
+        await run()
+    else:
+        with pytest.raises((RuntimeError, OperationCancelled)):
+            await run()
+
+    status, payload = await request_cancel(Client(session=NS), token)
+    assert status == 409, payload
+    expected = "taskwire.holds_an_uncollected_result" if ending == "result" else "taskwire.already_terminal"
+    assert payload["detail_code"] == expected

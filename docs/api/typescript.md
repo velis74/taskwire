@@ -101,9 +101,10 @@ operation.dialog;                                       // the oldest OPEN dialo
 operation.dialogs;                                      // every dialog the document carries
 operation.result; operation.resultKind;                 // null resultKind means private
 operation.rev; operation.seen; operation.closed; operation.startedHere; operation.progressDelivery;
+operation.percentReported;                              // a read document carried a numeric percent
 
 await operation.answer('overwrite', { reason: 'newer' });
-await operation.cancel();
+const outcome = await operation.cancel();               // 'cancelled' | 'too_late'
 const result = await operation.collect();               // hands the result back, exactly once
 await operation.dismiss();                              // gives it up, idempotent
 operation.show(); operation.hide();                     // this tab's visible collection only
@@ -121,6 +122,48 @@ another tab answered first, or the operation ended before the call arrived. Whil
 readable the server names which (`409 taskwire.already_terminal`, `410` for a withdrawn dialog,
 `409 taskwire.no_uncollected_result` for a second collect); afterwards the token is unknown.
 Everything else rejects, including a 422 (a malformed reply), a 500 and a transport failure.
+
+### `cancel()` and `canCancel()`
+
+```ts
+import { canCancel, type CancelOutcome } from 'taskwire';
+
+if (canCancel(operation)) {
+  const outcome: CancelOutcome = await operation.cancel();
+  if (outcome === 'too_late') showNotice('The operation ended before it could be cancelled.');
+}
+```
+
+`cancel()` resolves with a `CancelOutcome`:
+
+| Outcome | When |
+| --- | --- |
+| `'cancelled'` | the handle read the terminal `cancelled` document |
+| `'too_late'` | the server answered 404, 409 (`taskwire.already_terminal`, `taskwire.holds_an_uncollected_result`) or 410; or the operation ended `done` or `failed` or parked a result; or, after the 202, the token read 404 before a terminal document arrived |
+
+A 404, 409 or 410 resolves at once. A 202 is a request, so the promise stays pending until the
+handle reads or is pushed the operation's terminal document, which is as late as the operation's
+next progress call. The terminal document decides also while the request is unanswered. A handle
+from `tw.register` has no poller of its own; it gets one when it sends the cancel (and gives it back
+when the request is rejected), which reads the terminal document the register leaves out, so neither
+a register read without the entry nor a 202 that arrives after the operation ended decides the
+outcome. A `close()` while a cancel waits takes effect once the outcome is known. A `failed`
+operation is never `'cancelled'`: its error is on `progress.error` and on the handle's promise. On a
+closed handle `cancel()` sends nothing and resolves from the last document it read. Any other error
+rejects, unless the handle has already read the terminal document, which then decides the outcome.
+
+`canCancel(operation)` is the predicate the shipped components use to offer a cancel. It is true
+while the handle is open and has read a document that:
+
+- is `cancellable` (`progress.cancellable`; absent reads `false`), which the operation writes from
+  its `raise_on_cancel` when it opens;
+- is not terminal and holds no uncollected result;
+
+and the handle has read a numeric `percent` at least once (`percentReported`). `percentReported` is
+kept on the handle and sticky: an operation that goes indeterminate again keeps it, while a handle
+that first reads an operation in an indeterminate stretch waits for a percent. An operation that
+reports no percent shows nothing that it reaches a progress call, which is where a cancel takes
+effect.
 
 Awaiting a handle: a `run()` handle settles with the request's own promise (`await run(fn)` is
 `await fn(...)`), and a `track()` handle settles on the operation's own terminal document — `done`
@@ -294,7 +337,8 @@ execution, a status of 400 or more ends its operation `taskwire.http_status`, an
 `excludePrefix` (default `DEFAULT_BASE_PATH`) pass through.
 
 `store.commit()` answers with `{ rev, cancelled }` in one round trip, and the reporter refreshes
-`cancelled` from it.
+`cancelled` from it. `operation()` and `operationScope()` write `progress.cancellable` when they
+open: `raiseOnCancel` when given, else the settings' `raiseOnCancel`, fixed for the operation's life.
 
 The TypeScript `Reporter` carries `set`, `ask`, `setResult`, `done`, `fail`, `flush`, `subtask`,
 `split`, `cancelled` and `wasAborted`, with the same rules as the Python half.
@@ -405,15 +449,23 @@ declared buttons (such as the kit's own Close) answers nothing and leaves the qu
 reply that fails presents the question again after `dialogAdoptDelay`. It returns `{ stop }` and also stops
 with the surrounding effect scope, when it is called inside one.
 
-`<TaskwireFooter />` draws the aggregate and the selected operation's own percentage, and renders
-nothing when the aggregate is null.
+`<TaskwireFooter />` draws the aggregate and the selected operation's own percentage, and offers
+Cancel (`taskwire-footer__cancel`) for that operation while `canCancel(operation)` holds, waiting
+and with the too-late notice (`taskwire-footer__too-late`) as in `TaskwireOperations` below. It
+emits `error` with the error and the operation when a cancel rejects, and renders nothing while the
+aggregate is null and no notice is shown.
 
 `<TaskwireOperations />` lists `tw.register`, one row per operation, each with its title, its label
 and its own bar. Clicking a row selects it (`tw.select`); the selected row has
 `aria-current="true"`. A row offers Cancel while the operation has not ended and holds no result,
-and Collect and Dismiss while it holds one. It emits `collected` with the released
+and Collect and Dismiss while it holds one. Cancel is offered while `canCancel(operation)` holds;
+while the cancel waits for its outcome the same button reads *Cancelling* (`taskwire.cancelling`),
+carries `aria-disabled` and keeps the focus. A cancel answered `'too_late'` adds a notice row
+(`taskwire-operations__too-late`, `role="alert"`) with the operation's title and Dismiss, which
+takes the focus when the focused control has left the page, shown until the user
+dismisses it, also after the operation has left the register. It emits `collected` with the released
 `Result` and the operation, and `error` with the error and the operation when a write rejects. It
-renders nothing while the register is empty.
+renders nothing while the register is empty and no notice is shown.
 
 `taskwire/vuetify` runs on Vuetify 4 (`vuetify` ^4.3.5) and imports `@dynamicforms/vuetify-modal-form-kit` ^0.12.0
 and `@dynamicforms/vuetify-inputs` `>=0.17.0 <0.18`, all three optional peers.
@@ -426,14 +478,20 @@ opened above it leaves it open. A dialog the user closes stays closed until `vis
 false once. `<TaskwireBusy />` is its default
 body: `busy.label`, a bar for `busy.percent` (indeterminate when `null`), with `show-calls` one row
 per listed call, and while `busy.unreachable` holds a notice with Try now, which calls
-`tw.retryNow()`. Options and wiring: [Handling long-running
+`tw.retryNow()`. A listed call whose operation satisfies `canCancel` gets a Cancel button: in its
+row with `show-calls`, and in the body when `show-calls` is off and that call is the only one
+listed. A cancel answered `'too_late'` shows a notice (`taskwire-busy__too-late`) with the
+operation's title and Dismiss; the dialog stays open after `visible` turns false while a cancel
+waits for its outcome, listed with the operation's title and *Cancelling*
+(`taskwire-busy__cancelling`), or a notice is shown, and closing the dialog drops the notices. `TaskwireBusy`
+emits `error` with the error and the operation when a cancel rejects. Options and wiring: [Handling long-running
 requests](../guide/long-running-requests.md#the-frontend-with-fastapi-viewsets).
 
 All five take an optional `client` and `translate`. The three components render unstyled markup
 with `taskwire-footer*`, `taskwire-operations*` and `taskwire-busy*` classes, and `data-state` on
-each row. Captions are `Text`s with the keys `taskwire.cancel`, `taskwire.collect`,
-`taskwire.dismiss`, `taskwire.busy`, `taskwire.unreachable` and `taskwire.try_now`, which
-`translate` receives.
+each row. Captions are `Text`s with the keys `taskwire.cancel`, `taskwire.cancelling`, `taskwire.cancel_too_late`,
+`taskwire.collect`, `taskwire.dismiss`, `taskwire.busy`, `taskwire.unreachable` and
+`taskwire.try_now`, which `translate` receives.
 
 ## The tab rules
 

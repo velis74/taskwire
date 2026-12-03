@@ -780,6 +780,45 @@ describe('cancellation', () => {
     expect(store.commits.at(-1)?.state).toBe('cancelled');
   });
 
+  it("writes cancellable from the operation's raiseOnCancel at open, true by default", async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+
+    await operation(options(store, token), async (reporter) => {
+      await reporter.set({ percent: 10 });
+    });
+
+    expect(store.commits.length).toBeGreaterThan(1);
+    expect(store.commits.map((progress) => progress.cancellable)).toEqual(store.commits.map(() => true));
+  });
+
+  it('writes cancellable false for an operation opened with raiseOnCancel false', async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+
+    await operation({ ...options(store, token), raiseOnCancel: false }, async (reporter) => {
+      await reporter.set({ percent: 10 });
+    });
+
+    expect(store.commits.length).toBeGreaterThan(1);
+    expect(store.commits.map((progress) => progress.cancellable)).toEqual(store.commits.map(() => false));
+  });
+
+  it('keeps cancellable fixed for the life of the operation, whatever a call passes (TW-CANCEL-012)', async () => {
+    const store = new RecordingStore();
+    const token = new_token();
+    const eagerly = { ...options(store, token), settings: { ...DEFAULT_SETTINGS, progressInterval: 0 } };
+
+    await operation(eagerly, async (reporter) => {
+      await reporter.set({ percent: 10, raiseOnCancel: false });
+      await reporter.subtask(10, 50).set({ percent: 50 });
+      await reporter.set({ percent: 60 });
+    });
+
+    expect(store.commits.map((progress) => progress.cancellable)).toEqual(store.commits.map(() => true));
+    expect(store.commits.at(-1)?.state).toBe('done');
+  });
+
   it('is its own error type, not something a generic catch already swallows (TW-CANCEL-005)', () => {
     const cancelled = new OperationCancelled();
     expect(cancelled).toBeInstanceOf(OperationCancelled);

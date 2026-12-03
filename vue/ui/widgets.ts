@@ -17,6 +17,16 @@ export function ownBar(className: string, percent: number | null): VNode {
   });
 }
 
+/**
+ * `onVnodeMounted` hook: focus the element when focus has fallen to the document, because the
+ * focused control it replaces left the DOM.
+ */
+export function takeLostFocus(vnode: VNode): void {
+  const element = vnode.el as HTMLElement | null;
+  const active = document.activeElement;
+  if (element !== null && (active === null || active === document.body)) element.focus();
+}
+
 /** A button that acts without selecting the row it sits in. */
 export function actionButton(className: string, caption: string, act: () => void): VNode {
   return h(
