@@ -270,3 +270,29 @@ test('a cancel from TaskwireFooter that reaches the server too late shows its no
   await finished.getByRole('button', { name: 'Dismiss', exact: true }).click();
   await expect(finished).toHaveCount(0, { timeout: 15_000 });
 });
+
+test('Minimise in the busy dialog title bar hides it while the call runs; Escape minimises the next one', async ({
+  page,
+}) => {
+  await openInVuetifyMode(page);
+  const audit = page.getByRole('button', { name: /Audit positions/ });
+  const audited = page.waitForResponse((response) => response.url().endsWith('/demo/positions/audit'));
+  await audit.click();
+
+  const busy = dialogWith(page, 'Performing operation');
+  await expect(busy).toBeVisible();
+  const minimise = busy.getByRole('button', { name: 'Minimise' });
+  await expect(minimise).toBeVisible();
+  await expect(busy.getByRole('button', { name: 'Close' })).toHaveCount(0);
+
+  await minimise.click();
+  await expect(busy).toBeHidden();
+  // Minimise cancels nothing: the call runs to its end.
+  expect((await audited).ok()).toBe(true);
+
+  // The next blocking call opens the dialog again.
+  await audit.click();
+  await expect(busy).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(busy).toBeHidden();
+});

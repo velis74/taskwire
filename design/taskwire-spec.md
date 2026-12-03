@@ -2124,9 +2124,12 @@ function use_register(options?: TaskwireOptions):
   and `taskwire.cancelling`. It MUST open the
   dialog only while the kit's `modal.openCount` is 0, and while `visible` holds and no busy dialog is
   open MUST open it as soon as `openCount` drops to 0; a dialog opened above the busy dialog MUST NOT
-  close it. A dialog the user closes MUST stay closed until `visible` has been false once. Tests:
+  close it. The dialog's only action MUST be a Minimise action (`taskwire.minimise`) drawn in its
+  title bar in place of the close button and run by Escape; its actions row MUST be empty. Minimise
+  MUST close the dialog and MUST NOT cancel an operation. A dialog the user minimises MUST stay closed
+  until `visible` has been false once. Tests:
   `busy-dialog.spec.ts::useBusyDialog`, `busy-dialog.spec.ts::TaskwireBusy: cancelling a listed call`,
-  `busy-dialog-defers.spec.ts`.
+  `busy-dialog-defers.spec.ts`, `busy-dialog-minimise.spec.ts`.
 
 ---
 
