@@ -6,6 +6,7 @@ import { createVuetify } from 'vuetify';
 
 import { resetTaskwireConfig } from '../../client/config';
 import { Taskwire } from '../../client/taskwire';
+import { defaultTranslate, type Translate } from '../../ui/translate';
 import { useBusyDialog } from '../../vuetify';
 import type { CallEvent, CallSource } from '../base/busy';
 
@@ -168,8 +169,8 @@ describe('useBusyDialog: Minimise (TW-PKG-006)', () => {
 
   it('follows a locale switch while the dialog is open', async () => {
     const locale = ref('en');
-    const translate = (text: { key: string; text: string }) =>
-      locale.value === 'sl' && text.key === 'taskwire.minimise' ? 'Pomanjšaj' : text.text;
+    const translate: Translate = (text, fallback) =>
+      locale.value === 'sl' && text?.key === 'taskwire.minimise' ? 'Pomanjšaj' : defaultTranslate(text, fallback);
     const { stop } = useBusyDialog({ client: tw, component: Body, translate });
     await busyFor('a');
     expect(minimiseButton().attributes('title')).toBe('Minimise');
