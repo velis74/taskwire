@@ -290,9 +290,11 @@ test('Minimise in the busy dialog title bar hides it while the call runs; Escape
   // Minimise cancels nothing: the call runs to its end.
   expect((await audited).ok()).toBe(true);
 
-  // The next blocking call opens the dialog again.
+  // The next blocking call opens the dialog again; Escape minimises it and cancels nothing either.
+  const auditedAgain = page.waitForResponse((response) => response.url().endsWith('/demo/positions/audit'));
   await audit.click();
   await expect(busy).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(busy).toBeHidden();
+  expect((await auditedAgain).ok()).toBe(true);
 });
