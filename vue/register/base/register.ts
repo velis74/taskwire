@@ -640,6 +640,14 @@ export class RegisterState {
     this.leave(token);
   }
 
+  /** Remove a token from the visible collection and cancel its pending entry by `noteStarted()`. */
+  withdraw(token: string): void {
+    const delay = this.delays.get(token);
+    if (delay !== undefined) clearTimeout(delay);
+    this.delays.delete(token);
+    this.leave(token);
+  }
+
   private enter(handle: Operation<unknown>): void {
     const token = handle.token;
     if (this.visible.has(token)) return;

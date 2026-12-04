@@ -104,13 +104,14 @@ export interface BusyHost {
   uiPolicy(): Readonly<Pick<TaskwireUiConfig, 'progressUi' | 'unreachableAfter'>>;
   /**
    * Follow `call` under its key as `trackCall()` does; `onChange` runs on every change of the handle.
-   * `visible: false` keeps the handle out of `tw.operations`.
+   * `visible: false` keeps the handle out of `tw.operations`. `drop` removes the handler and closes
+   * a handle this call minted, which stops its reads.
    */
   followBusyCall(
     call: KeyedCall<void>,
     onChange: () => void,
     visible: boolean,
-  ): { operation: Operation<unknown>; stop: () => void };
+  ): { operation: Operation<unknown>; stop: () => void; drop: () => void };
 }
 
 interface Tracked {
@@ -127,6 +128,7 @@ interface Tracked {
   timer: ReturnType<typeof setTimeout> | null;
   operation: Operation<unknown> | null;
   stopFollowing: (() => void) | null;
+  dropFollowing: (() => void) | null;
   settle: ((ok: boolean) => void) | null;
   /** The last sign of life passed to the sources was `waiting`. */
   waiting: boolean;
@@ -207,6 +209,7 @@ export class BusyCalls {
         timer: null,
         operation: null,
         stopFollowing: null,
+        dropFollowing: null,
         settle: null,
         waiting: false,
       };
@@ -228,7 +231,8 @@ export class BusyCalls {
     }
     call.starts.set(source, (call.starts.get(source) ?? 0) + 1);
     if (call.due) {
-      if (!call.tracked || (call.background && !this.hasLiveness(call))) this.unfollow(call);
+      if (!call.tracked) this.drop(call);
+      else if (call.background && !this.hasLiveness(call)) this.unfollow(call);
       else this.follow(call);
     }
   }
@@ -279,6 +283,7 @@ export class BusyCalls {
     );
     call.operation = followed.operation;
     call.stopFollowing = followed.stop;
+    call.dropFollowing = followed.drop;
   }
 
   /** Passes a change of `call`'s operation to the sources of `call` that take signs of life. */
@@ -298,6 +303,16 @@ export class BusyCalls {
   private unfollow(call: Tracked): void {
     call.stopFollowing?.();
     call.stopFollowing = null;
+    call.dropFollowing = null;
+  }
+
+  /** Stops following a call reported `tracked: false`: no further read of its key, no operation. */
+  private drop(call: Tracked): void {
+    call.dropFollowing?.();
+    call.stopFollowing = null;
+    call.dropFollowing = null;
+    call.operation = null;
+    call.settle = null;
   }
 
   /** `force`: an operation changed, which `sameState` cannot see on a handle it shares with `current`. */

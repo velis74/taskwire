@@ -222,9 +222,10 @@ A `CallSource` is `{ subscribe(listener): () => void; retryNow?(): void; alive?(
 and `listener` receives `CallEvent`s: `{ type: 'start', key, background, tracked? }`, `{ type: 'retry', key, failure,
 attempt, delayMs }`, `{ type: 'settle', key, ok }` — the shape of fastapi-viewsets' `CallEvent`, declared in
 the core. `tracked: false` marks a call the server runs no operation for, such as fastapi-viewsets' `/schema`
-request: its key is never read; absent means `true`. A key started by several sources is one call; it leaves when
-every source has settled it and is background (untracked) when any of them reported it so. Detaching a source
-removes the calls it has not settled. A state is a new frozen object on every change.
+request: its key is never read; absent means `true`. A call already followed when a source reports it
+`tracked: false` is not read after that `start` and is listed with `operation: null`. A key started by several
+sources is one call; it leaves when every source has settled it and is background (untracked) when any of them
+reported it so. Detaching a source removes the calls it has not settled. A state is a new frozen object on every change.
 
 A source with `alive()` hears from the operations of the calls it started: once such a call is older
 than `progressUi.delay` (250 ms under `progressUi: false`), its key is a UUID and it is tracked, it is

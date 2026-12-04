@@ -1811,10 +1811,11 @@ interface Taskwire {
 type KeyedCall<R> = PromiseLike<R> & { readonly key?: string };   // e.g. fastapi-viewsets' ViewSetCall
 
 type CallEvent =                                // the shape of fastapi-viewsets' CallEvent
-  | { type: 'start'; key: string; background: boolean }
+  | { type: 'start'; key: string; background: boolean; tracked?: boolean }   // tracked: false = no operation under key
   | { type: 'retry'; key: string; failure: 'timeout' | 'lost'; attempt: number; delayMs: number }
   | { type: 'settle'; key: string; ok: boolean };
-interface CallSource { subscribe(l: (e: CallEvent) => void): () => void; retryNow?(): void }
+interface CallSource { subscribe(l: (e: CallEvent) => void): () => void; retryNow?(): void;
+                      alive?(key: string, waiting: boolean): void }
 interface BusyState {
   visible: boolean;                             // a non-background call is older than progressUi.delay
   unreachable: boolean;                         // a non-background call has attempts >= unreachableAfter
@@ -2053,7 +2054,9 @@ function use_register(options?: TaskwireOptions):
   whose operation reports a percent or a label; any other listed call has `operation: null`. A
   call that settles inside the delay MUST NOT cause any read of its token, and a call any source
   reported `tracked: false` (the server runs no operation under its key, e.g. fastapi-viewsets'
-  `/schema`) MUST NOT cause one at all; it is listed with `operation: null`. taskwire's own calls
+  `/schema`) MUST NOT cause one at all; it is listed with `operation: null`. A call already
+  followed when a source reports it so MUST NOT cause a read after that `start`, and its handle,
+  when the follow minted it, is closed and stays out of `tw.operations`. taskwire's own calls
   (the six of TW-REST-004, on REST and on muxws) MUST be issued as background, untracked calls, so
   that a read outliving the delay is not followed by reads of its own key. Detaching a source
   removes the calls it has not settled. taskwire MUST NOT render anything from `tw.busy` on its

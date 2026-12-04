@@ -461,6 +461,28 @@ describe('untracked calls (TW-TS-022, TW-TS-026)', () => {
     await vi.advanceTimersByTimeAsync(6000);
     expect(reads).toEqual([]);
   });
+
+  it('stops reading a followed call once a second source reports it untracked, listed with no operation', async () => {
+    const source = manualSource();
+    const other = manualSource();
+    tw.attachCalls(source);
+    tw.attachCalls(other);
+    const key = new_token();
+    source.emit(start(key));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(tw.busy.calls[0].operation).not.toBeNull();
+    other.emit(untracked(key));
+    const readsBefore = reads.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads).toHaveLength(readsBefore);
+    expect(tw.busy.calls.map((call) => [call.key, call.operation])).toEqual([[key, null]]);
+    expect(tw.operations).toEqual([]);
+    source.emit(settle(key));
+    other.emit(settle(key));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(reads).toHaveLength(readsBefore);
+    expect(tw.busy.calls).toEqual([]);
+  });
 });
 
 describe('call liveness (TW-TS-026)', () => {
