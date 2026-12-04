@@ -25,13 +25,14 @@ import { isTerminal, type Text } from '../../wire/wire';
  * `@dynamicforms/fastapi-viewsets`, declared here so that the core imports nothing from it.
  *
  * - `start`: the call was issued. A call reported `background` by any source is left out of
- *   `BusyState.calls` and `BusyState.unreachable`.
+ *   `BusyState.calls` and `BusyState.unreachable`. A call reported `tracked: false` by any source runs
+ *   no operation on the server under its key, and its key is never read; absent means true.
  * - `retry`: an attempt ended without an answer and is repeated. Each one counts as one unanswered
  *   attempt of `key`.
  * - `settle`: the call settled.
  */
 export type CallEvent =
-  | { readonly type: 'start'; readonly key: string; readonly background: boolean }
+  | { readonly type: 'start'; readonly key: string; readonly background: boolean; readonly tracked?: boolean }
   | {
       readonly type: 'retry';
       readonly key: string;
@@ -66,7 +67,8 @@ export interface BusyCall {
   readonly unreachable: boolean;
   /**
    * The operation the server tracks the call under, followed as `trackCall()` follows one; `null`
-   * for a call whose key is not a UUID. An untracked call keeps a handle with no document.
+   * for a call whose key is not a UUID or that a source reported `tracked: false`. A call the server
+   * does not track keeps a handle with no document.
    */
   readonly operation: Operation<unknown> | null;
 }
@@ -117,6 +119,8 @@ interface Tracked {
   /** Open `start`s per source; the call leaves when every one of them has settled. */
   readonly starts: Map<CallSource, number>;
   background: boolean;
+  /** No source reported the call `tracked: false`. */
+  tracked: boolean;
   attempts: number;
   /** Older than `progressUi.delay`. */
   due: boolean;
@@ -179,7 +183,7 @@ export class BusyCalls {
   }
 
   private apply(source: CallSource, event: CallEvent): void {
-    if (event.type === 'start') this.start(source, event.key, event.background);
+    if (event.type === 'start') this.start(source, event.key, event.background, event.tracked !== false);
     else {
       const call = this.calls.get(event.key);
       if (call === undefined) return;
@@ -189,7 +193,7 @@ export class BusyCalls {
     this.refresh();
   }
 
-  private start(source: CallSource, key: string, background: boolean): void {
+  private start(source: CallSource, key: string, background: boolean, tracked: boolean): void {
     let call = this.calls.get(key);
     if (call === undefined) {
       call = {
@@ -197,6 +201,7 @@ export class BusyCalls {
         startedAt: Date.now(),
         starts: new Map(),
         background,
+        tracked,
         attempts: 0,
         due: false,
         timer: null,
@@ -207,22 +212,23 @@ export class BusyCalls {
       };
       this.calls.set(key, call);
       const policy = this.host.uiPolicy().progressUi;
-      const tracked = call;
-      tracked.timer = setTimeout(
+      const added = call;
+      added.timer = setTimeout(
         () => {
-          tracked.timer = null;
-          tracked.due = true;
-          this.follow(tracked);
+          added.timer = null;
+          added.due = true;
+          this.follow(added);
           this.refresh();
         },
         policy === false ? LIVENESS_FOLLOW_DELAY_MS : policy.delay,
       );
-    } else if (background) {
-      call.background = true;
+    } else {
+      if (background) call.background = true;
+      if (!tracked) call.tracked = false;
     }
     call.starts.set(source, (call.starts.get(source) ?? 0) + 1);
     if (call.due) {
-      if (call.background && !this.hasLiveness(call)) this.unfollow(call);
+      if (!call.tracked || (call.background && !this.hasLiveness(call))) this.unfollow(call);
       else this.follow(call);
     }
   }
@@ -249,10 +255,11 @@ export class BusyCalls {
 
   /**
    * Follows a due call under its key: a listed call (non-background, `progressUi` on) for `tw.busy`,
-   * and any call a source with `alive()` started, for its signs of life.
+   * and any call a source with `alive()` started, for its signs of life. A call reported
+   * `tracked: false` is not followed.
    */
   private follow(call: Tracked): void {
-    if (call.stopFollowing !== null || !isUuid(call.key)) return;
+    if (call.stopFollowing !== null || !call.tracked || !isUuid(call.key)) return;
     const listed = !call.background && this.host.uiPolicy().progressUi !== false;
     if (!listed && !this.hasLiveness(call)) return;
     let settle: (ok: boolean) => void = () => undefined;

@@ -313,9 +313,9 @@ describe('axiosCallSource (TW-TS-023)', () => {
     const tokened = http.get('/b', { headers: { [TOKEN_HEADER]: 'tok' } });
     const plain = http.get('/fail', { background: true });
     expect(events).toEqual([
-      { type: 'start', key, background: false },
-      { type: 'start', key: 'tok', background: false },
-      { type: 'start', key: expect.stringMatching(/^axios-\d+$/), background: true },
+      { type: 'start', key, background: false, tracked: true },
+      { type: 'start', key: 'tok', background: false, tracked: true },
+      { type: 'start', key: expect.stringMatching(/^axios-\d+$/), background: true, tracked: true },
     ]);
 
     await vi.waitFor(() => expect(pending).toHaveLength(3));
@@ -353,13 +353,40 @@ describe('axiosCallSource (TW-TS-023)', () => {
     expect(starts.every((event) => event.type === 'start' && event.background)).toBe(true);
   });
 
+  it('reports a request whose config carries tracked: false as untracked', async () => {
+    const http = fakeHttp(() => Promise.resolve({ status: 200, data: {} }));
+    const events: CallEvent[] = [];
+    axiosCallSource(http).subscribe((event) => events.push(event));
+    await http.get('/schema', { headers: { 'Idempotency-Key': `"${new_token()}"` }, tracked: false });
+    expect(events[0]).toMatchObject({ type: 'start', background: false, tracked: false });
+  });
+
+  it("reports taskwire's own requests as untracked calls", async () => {
+    const http = fakeHttp(() => Promise.resolve({ status: 200, data: {} }));
+    const calls = new RestCalls('/taskwire', http);
+    const events: CallEvent[] = [];
+    axiosCallSource(http).subscribe((event) => events.push(event));
+    const token = new_token();
+
+    await calls.register();
+    await calls.snapshot(token);
+    await calls.cancel(token);
+    await calls.collect(token);
+    await calls.dismiss(token);
+    await calls.replyToDialog(token, 'd', 'ok', {});
+
+    const starts = events.filter((event) => event.type === 'start');
+    expect(starts).toHaveLength(6);
+    expect(starts.every((event) => event.type === 'start' && event.tracked === false)).toBe(true);
+  });
+
   it("takes run()'s token for a request made inside run()", () => {
     const http = fakeHttp(() => new Promise<Reply>(() => undefined));
     const client = new Taskwire('/taskwire', http);
     const events: CallEvent[] = [];
     axiosCallSource(http).subscribe((event) => events.push(event));
     const operation = client.run(() => http.post('/start'));
-    expect(events).toEqual([{ type: 'start', key: operation.token, background: false }]);
+    expect(events).toEqual([{ type: 'start', key: operation.token, background: false, tracked: true }]);
     client.dispose();
   });
 });
@@ -376,6 +403,63 @@ describe('viewsetCallSource (TW-TS-025)', () => {
     expect(viewsets.retryNow).toHaveBeenCalledTimes(1);
     tw.dispose();
     expect(viewsets.listeners.size).toBe(0);
+  });
+});
+
+describe('untracked calls (TW-TS-022, TW-TS-026)', () => {
+  const untracked = (key: string, background = false): CallEvent => ({
+    type: 'start',
+    key,
+    background,
+    tracked: false,
+  });
+
+  /** Settles `key` from `source` with `timing`: at once, on the next macrotask, past the delay, or rejected. */
+  async function settleWith(source: { emit(event: CallEvent): void }, key: string, timing: string): Promise<void> {
+    if (timing === 'macrotask') await vi.advanceTimersByTimeAsync(0);
+    if (timing === 'delayed' || timing === 'delayedRejection') await vi.advanceTimersByTimeAsync(1000);
+    source.emit(settle(key, timing !== 'rejection' && timing !== 'delayedRejection'));
+  }
+
+  it.each(['immediate', 'macrotask', 'delayed', 'rejection', 'delayedRejection'])(
+    'never reads the key of an untracked background call of viewsetCallSource answered %s',
+    async (timing) => {
+      const { viewsetCallSource } = await import('../../fastapi-viewsets');
+      tw.attachCalls(viewsetCallSource());
+      const source = { emit: (event: CallEvent) => viewsets.listeners.forEach((listener) => listener(event)) };
+      const key = new_token();
+      source.emit(untracked(key, true));
+      await settleWith(source, key, timing);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(reads).toEqual([]);
+      expect(tw.busy.calls).toEqual([]);
+      expect(tw.operations).toEqual([]);
+    },
+  );
+
+  it('lists an untracked call older than the delay with no operation, and never reads its key', async () => {
+    const source = manualSource();
+    tw.attachCalls(source);
+    const key = new_token();
+    source.emit(untracked(key));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(tw.busy.visible).toBe(true);
+    expect(tw.busy.calls.map((call) => [call.key, call.operation])).toEqual([[key, null]]);
+    source.emit(settle(key));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(reads).toEqual([]);
+  });
+
+  it('stops following a call once a second source reports it untracked', async () => {
+    const live = Object.assign(manualSource(), { alive: () => undefined });
+    const other = manualSource();
+    tw.attachCalls(live);
+    tw.attachCalls(other);
+    const key = new_token();
+    live.emit(start(key, true));
+    other.emit(untracked(key, true));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(reads).toEqual([]);
   });
 });
 

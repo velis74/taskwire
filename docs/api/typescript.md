@@ -216,25 +216,27 @@ tw.busy;      // { visible, unreachable, calls, percent, label }
 | `startedAt` | `Date.now()` at its first `start` |
 | `attempts` | unanswered attempts: the number of its `retry` events |
 | `unreachable` | `attempts >= unreachableAfter` |
-| `operation` | the handle `trackCall()` would follow it with when `key` is a UUID, else `null` |
+| `operation` | the handle `trackCall()` would follow it with when `key` is a UUID and the call is tracked, else `null` |
 
 A `CallSource` is `{ subscribe(listener): () => void; retryNow?(): void; alive?(key, waiting): void }`,
-and `listener` receives `CallEvent`s: `{ type: 'start', key, background }`, `{ type: 'retry', key, failure, attempt,
-delayMs }`, `{ type: 'settle', key, ok }` — the shape of fastapi-viewsets' `CallEvent`, declared in
-the core. A key started by several sources is one call; it leaves when every source has settled it
-and is background when any of them reported it so. Detaching a source removes the calls it has not
-settled. A state is a new frozen object on every change.
+and `listener` receives `CallEvent`s: `{ type: 'start', key, background, tracked? }`, `{ type: 'retry', key, failure,
+attempt, delayMs }`, `{ type: 'settle', key, ok }` — the shape of fastapi-viewsets' `CallEvent`, declared in
+the core. `tracked: false` marks a call the server runs no operation for, such as fastapi-viewsets' `/schema`
+request: its key is never read; absent means `true`. A key started by several sources is one call; it leaves when
+every source has settled it and is background (untracked) when any of them reported it so. Detaching a source
+removes the calls it has not settled. A state is a new frozen object on every change.
 
 A source with `alive()` hears from the operations of the calls it started: once such a call is older
-than `progressUi.delay` (250 ms under `progressUi: false`) and its key is a UUID, it is followed,
-background calls included and out of `tw.operations`, and each change of its operation while it is
+than `progressUi.delay` (250 ms under `progressUi: false`), its key is a UUID and it is tracked, it is
+followed, background calls included and out of `tw.operations`, and each change of its operation while it is
 neither terminal nor closed calls `alive(key, waiting)`, `waiting` true while the operation is
 `waiting_input`. The first change after a `waiting` signal passes `false`, also when the operation
 has ended.
 
 `axiosCallSource(http)` reports `start` and `settle` for every request of `http`, under its
 `Idempotency-Key`, else its `X-Taskwire-Token`, else the token `run()` has bound, else an `axios-<n>`
-id that is never followed; a request config with `background: true` is a background call.
+id that is never followed; a request config with `background: true` is a background call, one with
+`tracked: false` an untracked call.
 `viewsetCallSource()` (`taskwire/fastapi-viewsets`) wraps fastapi-viewsets' `onCallActivity` and
 `retryNow`, and while attached passes `alive()` to fastapi-viewsets as a `CallLivenessSource`
 (`attachCallLiveness`): each sign of life restarts the call's repeat window and REST attempt timeout.
