@@ -212,6 +212,12 @@ await axios.get('/heartbeat', { background: true });
 
 A request two sources report is background when either reports it so.
 
+A request the server runs no operation for is marked `tracked: false` (fastapi-viewsets
+`RequestOptions.tracked`, ≥ 0.16.7, or the axios request config). `tw.busy` still lists it, with
+`operation: null`, but never reads its key, so a slow request gets no `404` from
+`GET {prefix}/{key}`. fastapi-viewsets sends its `/schema` request this way, and taskwire its own
+requests.
+
 A handler for one call: `tw.trackCall(call, handler)` and `tw.awaitCall(call, handler)` follow
 one proxy call from its start, whatever its age, and hand the operation to the caller's own code —
 a progress bar in a form, for instance (see [Tracking calls](./tracking-calls.md#on-the-frontend)):

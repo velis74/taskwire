@@ -11,10 +11,10 @@ import { DEFAULT_BASE_PATH } from '../client/types';
 import type { Snapshot } from '../wire/wire';
 
 /**
- * taskwire's own calls are background calls (TW-TS-022): a busy indicator neither shows nor follows
- * them.
+ * taskwire's own calls are background and untracked calls (TW-TS-022): a busy indicator neither shows
+ * them nor reads their keys. `tracked` needs fastapi-viewsets ≥ 0.16.7; an older one ignores it.
  */
-const QUIET = { background: true } as const;
+const QUIET = { background: true, tracked: false } as const;
 
 /**
  * The six calls of TW-REST-004 over one muxws stream each (TW-WS-003).

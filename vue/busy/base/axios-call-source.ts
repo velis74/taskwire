@@ -13,6 +13,8 @@ declare module 'axios' {
   interface AxiosRequestConfig {
     /** Reported to `tw.busy` as a background call: no busy indicator shows it (TW-TS-023). */
     background?: boolean;
+    /** `false`: reported to `tw.busy` as a call the server runs no operation for; its key is not read (TW-TS-023). */
+    tracked?: boolean;
   }
 }
 
@@ -34,7 +36,7 @@ function headerRecord(config: InternalAxiosRequestConfig): Record<string, string
  *
  * The key is the content of the request's `Idempotency-Key`, else its `X-Taskwire-Token`, else the
  * token `run()` has bound, else an id of the form `axios-<n>`, which is not followed. A request
- * whose config carries `background: true` is a background call.
+ * whose config carries `background: true` is a background call, one with `tracked: false` an untracked one.
  *
  * The interceptors are installed on the first `subscribe()` and ejected after the last unsubscribe.
  */
@@ -61,7 +63,7 @@ export function axiosCallSource(http: AxiosInstance): CallSource {
           generated += 1;
           const key = requestKey(headerRecord(config)) ?? ambientTaskwireToken() ?? `axios-${generated}`;
           keys.set(config, key);
-          emit({ type: 'start', key, background: config.background === true });
+          emit({ type: 'start', key, background: config.background === true, tracked: config.tracked !== false });
           return config;
         },
         null,

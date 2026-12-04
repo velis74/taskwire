@@ -42,8 +42,11 @@ export interface TaskwireCalls {
   replyToDialog(token: string, did: string, button: string, values: Record<string, unknown>): Promise<void>;
 }
 
-/** taskwire's own requests are background calls for `axiosCallSource` (TW-TS-022, TW-TS-023). */
-const QUIET = { background: true };
+/**
+ * taskwire's own requests are background calls for `axiosCallSource`, and untracked: the server runs no
+ * operation for them (TW-TS-022, TW-TS-023).
+ */
+const QUIET = { background: true, tracked: false };
 
 /**
  * The six calls over HTTP, on the axios instance the client was built with.

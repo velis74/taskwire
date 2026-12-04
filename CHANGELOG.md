@@ -6,6 +6,19 @@ documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.10] - 2026-12-04
+
+### Fixed
+
+- `tw.busy` never reads the key of a call a source reports `tracked: false` on its `start` event (`CallEvent.tracked`,
+  optional, absent means `true`): such a call is listed with `operation: null` and is not followed for `alive()`.
+  fastapi-viewsets ≥ 0.16.7 reports its `/schema` request so, which a page reload otherwise followed with a
+  `GET {prefix}/{key}` answered `404` (TW-TS-022, TW-TS-026). A call already followed when a source reports it
+  `tracked: false` stops being read and is listed with `operation: null` from then on.
+- `axiosCallSource` reports a request whose config carries `tracked: false` as untracked (TW-TS-023).
+- taskwire's own requests, on REST and on muxws, are untracked calls, so `viewsetCallSource()` no longer follows a
+  slow one with reads of its own key.
+
 ## [0.5.9] - 2026-12-03
 
 ### Changed

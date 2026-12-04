@@ -1811,10 +1811,11 @@ interface Taskwire {
 type KeyedCall<R> = PromiseLike<R> & { readonly key?: string };   // e.g. fastapi-viewsets' ViewSetCall
 
 type CallEvent =                                // the shape of fastapi-viewsets' CallEvent
-  | { type: 'start'; key: string; background: boolean }
+  | { type: 'start'; key: string; background: boolean; tracked?: boolean }   // tracked: false = no operation under key
   | { type: 'retry'; key: string; failure: 'timeout' | 'lost'; attempt: number; delayMs: number }
   | { type: 'settle'; key: string; ok: boolean };
-interface CallSource { subscribe(l: (e: CallEvent) => void): () => void; retryNow?(): void }
+interface CallSource { subscribe(l: (e: CallEvent) => void): () => void; retryNow?(): void;
+                      alive?(key: string, waiting: boolean): void }
 interface BusyState {
   visible: boolean;                             // a non-background call is older than progressUi.delay
   unreachable: boolean;                         // a non-background call has attempts >= unreachableAfter
@@ -2051,15 +2052,20 @@ function use_register(options?: TaskwireOptions):
   key is a UUID MUST be followed as `trackCall()` follows a call (TW-TS-019), so an operation the
   server tracks the call under supplies `percent` and `label` — those of the oldest listed call
   whose operation reports a percent or a label; any other listed call has `operation: null`. A
-  call that settles inside the delay MUST NOT cause any read of its token. taskwire's own calls (the
-  six of TW-REST-004, on REST and on muxws) MUST be issued as background calls, so that a read
-  outliving the delay is not followed by reads of its own key. Detaching a source
+  call that settles inside the delay MUST NOT cause any read of its token, and a call any source
+  reported `tracked: false` (the server runs no operation under its key, e.g. fastapi-viewsets'
+  `/schema`) MUST NOT cause one at all; it is listed with `operation: null`. A call already
+  followed when a source reports it so MUST NOT cause a read after that `start`, and its handle,
+  when the follow minted it, is closed and stays out of `tw.operations`. taskwire's own calls
+  (the six of TW-REST-004, on REST and on muxws) MUST be issued as background, untracked calls, so
+  that a read outliving the delay is not followed by reads of its own key. Detaching a source
   removes the calls it has not settled. taskwire MUST NOT render anything from `tw.busy` on its
   own. Tests: `busy.spec.ts::tw.busy`.
 - **TW-TS-023** **`axiosCallSource(http)` MUST report every request of `http` as `start` and
   `settle`, and nothing else.** The key is the content of the request's `Idempotency-Key`, else
   its `X-Taskwire-Token`, else the token `run()` has bound, else an id that is not a UUID; a
-  request whose config carries `background: true` is a background call. The interceptors are
+  request whose config carries `background: true` is a background call, one whose config carries
+  `tracked: false` an untracked call. The interceptors are
   installed on the first subscription and ejected after the last. The core MUST NOT import
   `@dynamicforms/fastapi-viewsets` for any of this: `CallEvent` and `CallSource` are declared
   structurally (TW-CORE-006). Tests: `busy.spec.ts::axiosCallSource`.
@@ -2076,7 +2082,8 @@ function use_register(options?: TaskwireOptions):
   `busy.spec.ts::viewsetCallSource`, `viewset-events.spec.ts`.
 - **TW-TS-026** **A call MUST stay alive while its operation runs.** `BusyCalls` MUST follow every call
   whose key is a UUID once it is older than `progressUi.delay` (250 ms under `progressUi: false`) when
-  a source that started it has `alive()`, background calls included, and MUST pass each change of
+  a source that started it has `alive()`, background calls included and untracked calls
+  (TW-TS-022) excluded, and MUST pass each change of
   that operation while it is neither terminal nor closed to `alive(key, waiting)` of every such
   source, `waiting` true while the operation is `waiting_input`; the first change after a `waiting`
   signal passes `waiting` false, also when the operation has ended or closed. A call followed only
