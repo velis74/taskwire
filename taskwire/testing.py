@@ -16,12 +16,12 @@ from typing import Any, NamedTuple, TypeVar
 
 from .models import Progress, ProgressState
 from .reporter import new_token, operation
-from .settings import settings
+from .settings import configured, settings
 from .store import Commit, MemoryStore
 
 T = TypeVar("T")
 
-__all__ = ["no_coalescing", "record_operation", "RecordingStore", "run_operation", "Step"]
+__all__ = ["configured_store", "no_coalescing", "record_operation", "RecordingStore", "run_operation", "Step"]
 
 
 class Step(NamedTuple):
@@ -51,6 +51,7 @@ class RecordingStore(MemoryStore):
         self.cancel_after = cancel_after
         self.record_unlabelled = record_unlabelled
         self._shown: dict[str, Step] = {}
+        self._unended: set[str] = set()
 
     async def commit(self, key: str, progress: Progress, ttl: float) -> Commit:
         """Record the commit as a `Step`, request the cancel at `cancel_after`, then write it."""
@@ -67,7 +68,38 @@ class RecordingStore(MemoryStore):
             self.steps.append(step)
             if len(self.steps) == self.cancel_after:
                 await self.request_cancel(key)
+        if state in (ProgressState.QUEUED, ProgressState.RUNNING) or (
+            state is ProgressState.WAITING_INPUT and progress.result is None
+        ):
+            self._unended.add(key)
+        else:
+            self._unended.discard(key)
         return await super().commit(key, progress, ttl)
+
+    async def wait_ended(self, timeout: float = 5.0) -> None:
+        """Wait until every operation committed on this store has ended or parked its result.
+
+        An operation that is `queued`, `running` or asks a dialog has not ended. Raises `TimeoutError`
+        after `timeout` seconds.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while self._unended:
+            if loop.time() >= deadline:
+                raise TimeoutError(f"taskwire.testing: {len(self._unended)} operation(s) did not end in {timeout}s")
+            await asyncio.sleep(0.01)
+
+
+@contextlib.contextmanager
+def configured_store(store: RecordingStore) -> Iterator[RecordingStore]:
+    """Configure `store` as the process's store and turn coalescing off for the block, then restore both."""
+    previous = configured.store
+    configured.store = store
+    try:
+        with no_coalescing():
+            yield store
+    finally:
+        configured.store = previous
 
 
 @contextlib.contextmanager

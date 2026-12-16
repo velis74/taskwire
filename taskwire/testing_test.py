@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import threading
 
+import httpx
 import pytest
+
+from fastapi import FastAPI
 
 import taskwire
 
-from taskwire.testing import no_coalescing, record_operation, RecordingStore, run_operation, Step
+from taskwire.testing import configured_store, no_coalescing, record_operation, RecordingStore, run_operation, Step
 
 
 async def _import(rows: int) -> str:
@@ -88,6 +92,33 @@ async def test_a_handed_off_operation_records_each_process_step_once():
             await taskwire.progress.set(percent=90, label=taskwire.t("acme.importing"))
 
     assert store.steps == [Step(10.0, "acme.queued_in_web", {}), Step(90.0, "acme.importing", {})]
+
+
+async def test_an_endpoint_operation_is_recorded_once_it_ended():
+    app = FastAPI()
+
+    async def import_rows(token: str, rows: int) -> None:
+        async with taskwire.operation(token, session="test"):
+            for done in range(1, rows + 1):
+                await asyncio.sleep(0.01)
+                await taskwire.progress.set(percent=100 * done / rows)
+
+    @app.post("/imports")
+    async def start_import() -> dict:
+        token = taskwire.new_token()
+        await taskwire.mark_queued(token, session="test")
+        asyncio.get_running_loop().create_task(import_rows(token, 3))
+        return {"token": token}
+
+    previous = taskwire.configured.store
+    store = RecordingStore(record_unlabelled=True)
+    with configured_store(store):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            await client.post("/imports")
+        await store.wait_ended()
+
+    assert [step.percent for step in store.steps] == pytest.approx([100 / 3, 200 / 3, 100.0])
+    assert taskwire.configured.store is previous
 
 
 @pytest.mark.parametrize("asgiref", [True, False], ids=["asgiref", "asyncio-run"])
