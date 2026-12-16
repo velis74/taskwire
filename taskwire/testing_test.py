@@ -9,7 +9,7 @@ import pytest
 
 import taskwire
 
-from taskwire.testing import record_operation, RecordingStore, run_operation, Step
+from taskwire.testing import no_coalescing, record_operation, RecordingStore, run_operation, Step
 
 
 async def _import(rows: int) -> str:
@@ -55,6 +55,39 @@ async def test_cancel_after_n_steps_raises_in_the_call_that_writes_the_nth():
         await record_operation(_import, 5, store=store)
 
     assert [step.label_params for step in store.steps] == [{}, {"file": "a.csv"}, {"done": 1, "total": 5}]
+
+
+async def test_progress_after_a_parked_result_is_recorded_and_counts_for_cancel_after():
+    async def work() -> None:
+        await taskwire.progress.set(percent=10, label=taskwire.t("acme.building"))
+        await taskwire.progress.set_result(taskwire.Result(kind="acme.report"))
+        await taskwire.progress.set(percent=90, label=taskwire.t("acme.cleaning"))
+        await taskwire.progress.set(percent=100, label=taskwire.t("acme.cleaning"))
+
+    store = RecordingStore(cancel_after=3)
+    with no_coalescing(), pytest.raises(taskwire.OperationCancelled):
+        async with taskwire.operation(taskwire.new_token(), session="test", store=store, result_kind="acme.report"):
+            await work()
+
+    assert store.steps == [
+        Step(10.0, "acme.building", {}),
+        Step(90.0, "acme.cleaning", {}),
+        Step(100.0, "acme.cleaning", {}),
+    ]
+
+
+async def test_a_handed_off_operation_records_each_process_step_once():
+    store = RecordingStore()
+    token = taskwire.new_token()
+    with no_coalescing():
+        web = taskwire.operation(token, session="test", store=store)
+        async with web:
+            await taskwire.progress.set(percent=10, label=taskwire.t("acme.queued_in_web"))
+            web.hand_off()
+        async with taskwire.operation(token, session="test", store=store):
+            await taskwire.progress.set(percent=90, label=taskwire.t("acme.importing"))
+
+    assert store.steps == [Step(10.0, "acme.queued_in_web", {}), Step(90.0, "acme.importing", {})]
 
 
 @pytest.mark.parametrize("asgiref", [True, False], ids=["asgiref", "asyncio-run"])

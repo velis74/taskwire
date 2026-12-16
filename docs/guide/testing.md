@@ -28,8 +28,9 @@ async def test_import_reports_each_row():
 
 The function reports through the ambient `taskwire.progress`, as it does in production. Coalescing is
 off while it runs, so every reporter call is one commit. A step is a commit of the running operation
-that carries a label: `Step(percent, label_key, label_params)`, a named tuple. The opening write, a
-parked result and the terminal write are not steps.
+that carries a label and changes its percent or label: `Step(percent, label_key, label_params)`, a named
+tuple. The opening write, a flush or a parked result that changes neither, and the terminal write are
+not steps; a reporter call that repeats the previous percent and label is not a step either.
 
 ## A user cancel after N steps
 
@@ -44,6 +45,9 @@ The cancel is requested in the Nth step's commit, so the reporter call that writ
 `OperationCancelled` (unless its `raise_on_cancel` is `False`). The steps recorded before an exception
 are on the store the test passed. `record_operation(fn, cancel_after=N)` creates that store itself, for
 a test that asserts only on the exception and its effects, such as a rolled-back transaction.
+
+`cancel_after` counts the steps of every operation on the store together, so with several operations
+the Nth step may belong to any of them.
 
 ## Synchronous tests
 
@@ -74,4 +78,5 @@ assert store.steps[-1].percent == 100.0
 ```
 
 `record_unlabelled=True` also records the commits without a label, with `label_key` `None`. One store
-records the steps of every operation that runs on it, in commit order.
+records the steps of every operation that runs on it, in commit order; an operation handed to another
+process (`hand_off()`) records each step once.

@@ -33,14 +33,16 @@ class Step(NamedTuple):
 
 
 class RecordingStore(MemoryStore):
-    """A `MemoryStore` that appends a `Step` to `steps` for every progress commit of a running operation.
+    """A `MemoryStore` that appends a `Step` to `steps` for every commit that changes a running operation's progress.
 
-    Recorded are the commits that `set()`, `done()` of a subtask and `flush()` write while the operation is
-    `running`; the opening write of `operation()`, a parked result and the terminal write are not. Without
-    `record_unlabelled`, only commits whose document has a label are recorded.
+    A commit of a `running` operation is a step when it changes the stored percent or label (key or
+    parameters). The opening write of `operation()`, a flush or a write of a parked result that changes
+    neither, and the terminal write are not steps. Without `record_unlabelled`, only commits whose
+    document has a label are recorded.
 
-    `cancel_after=N` requests a cancel of the operation in its Nth recorded commit: the reporter call that
-    writes it raises `OperationCancelled` unless its `raise_on_cancel` is False.
+    `cancel_after=N` requests a cancel of the operation in the Nth recorded commit, counted across every
+    operation on the store: the reporter call that writes it raises `OperationCancelled` unless its
+    `raise_on_cancel` is False.
     """
 
     def __init__(self, cancel_after: int | None = None, *, record_unlabelled: bool = False) -> None:
@@ -48,22 +50,21 @@ class RecordingStore(MemoryStore):
         self.steps: list[Step] = []
         self.cancel_after = cancel_after
         self.record_unlabelled = record_unlabelled
-        self._opened: set[str] = set()
+        self._shown: dict[str, Step] = {}
 
     async def commit(self, key: str, progress: Progress, ttl: float) -> Commit:
         """Record the commit as a `Step`, request the cancel at `cancel_after`, then write it."""
-        running = ProgressState(progress.state) is ProgressState.RUNNING
-        if running and key not in self._opened:
-            self._opened.add(key)
-        elif running and progress.result is None and (progress.label is not None or self.record_unlabelled):
-            label = progress.label
-            self.steps.append(
-                Step(
-                    progress.percent,
-                    label.key if label is not None else None,
-                    dict(label.params or {}) if label is not None else {},
-                )
-            )
+        label = progress.label
+        step = Step(
+            progress.percent,
+            label.key if label is not None else None,
+            dict(label.params or {}) if label is not None else {},
+        )
+        state = ProgressState(progress.state)
+        changed = step != self._shown.get(key, Step(None, None, {}))
+        self._shown[key] = step
+        if state is ProgressState.RUNNING and changed and (label is not None or self.record_unlabelled):
+            self.steps.append(step)
             if len(self.steps) == self.cancel_after:
                 await self.request_cancel(key)
         return await super().commit(key, progress, ttl)

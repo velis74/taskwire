@@ -617,9 +617,10 @@ def no_coalescing() -> ContextManager[None]
 ```
 
 `RecordingStore` is a `MemoryStore` whose `steps` lists a `Step` for every commit of a `running`
-operation that carries a label, in commit order; the opening write, a parked result and the terminal
-write are not recorded. `record_unlabelled=True` records the commits without a label too.
-`cancel_after=N` requests a cancel in the Nth recorded commit.
+operation that carries a label and changes the stored percent or label, in commit order; the opening
+write, a flush or a parked result that changes neither, and the terminal write are not recorded.
+`record_unlabelled=True` records the commits without a label too. `cancel_after=N` requests a cancel in
+the Nth recorded commit, counted across every operation on the store.
 
 `record_operation` awaits `fn(*args, **kwargs)` inside `operation(new_token(), session=session,
 store=store)` under `no_coalescing()` and returns `fn`'s result and `store.steps`. Without `store` it
