@@ -627,8 +627,9 @@ creates `RecordingStore(cancel_after)`; `cancel_after` together with `store` rai
 exception from `fn`, `OperationCancelled` included, propagates; the steps are on the passed store.
 `session`, `store` and `cancel_after` are not passed on to `fn`.
 
-`run_operation` runs `record_operation` with `asyncio.run`, so it raises `RuntimeError` when called
-with an event loop running in its thread.
+`run_operation` runs `record_operation` through `asgiref.sync.async_to_sync` when asgiref is installed,
+otherwise with `asyncio.run`. It raises `RuntimeError`, before calling `fn`, when an event loop is
+running in its thread.
 
 `no_coalescing()` sets `settings.progress_interval` to 0 for the block and restores the previous value.
 See [Testing progress](../guide/testing.md).

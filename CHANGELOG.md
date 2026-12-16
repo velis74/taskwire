@@ -11,9 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `taskwire.testing`: `RecordingStore` records the labelled progress steps an operation commits as `Step(percent,
-  label_key, label_params)` and can request a cancel in the Nth step; `record_operation` (async) and `run_operation`
-  (on an event loop of its own) run a function inside an operation on such a store with coalescing off and return its
-  result and steps; `no_coalescing()` turns coalescing off for a block. See *Testing progress* in the guide.
+  label_key, label_params)` and can request a cancel in the Nth step; `record_operation` (async) and `run_operation` (synchronous, through asgiref's `async_to_sync` when installed)
+  run a function inside an operation on such a store with coalescing off and return its result and steps;
+  `no_coalescing()` turns coalescing off for a block, See *Testing
+  progress* in the guide.
 
 ## [0.5.10] - 2026-12-04
 

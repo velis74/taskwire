@@ -47,21 +47,18 @@ a test that asserts only on the exception and its effects, such as a rolled-back
 
 ## Synchronous tests
 
-`run_operation` takes the same arguments and runs `record_operation` on an event loop of its own, for
-a test with no running loop:
+`run_operation` takes the same arguments and runs `record_operation` for a test with no running event
+loop:
 
 ```python
 count, steps = run_operation(import_rows, ["a", "b"])
 ```
 
-A Django test whose function reaches the database through `sync_to_async` runs it with asgiref, so the
-queries use the test's connection on the test's thread:
-
-```python
-from asgiref.sync import async_to_sync
-
-count, steps = async_to_sync(record_operation)(import_rows, ["a", "b"])
-```
+With asgiref installed (Django installs it), `run_operation` runs through `asgiref.sync.async_to_sync`,
+so a function that reaches the database through `sync_to_async` runs its queries on the test's thread
+and connection, inside a Django `TestCase` transaction. Without asgiref it runs on an event loop of its
+own (`asyncio.run`). Called while an event loop is running in its thread, it raises `RuntimeError`;
+an async test awaits `record_operation` instead.
 
 ## Other entry points
 

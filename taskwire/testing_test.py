@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+import threading
+
 import pytest
 
 import taskwire
@@ -54,8 +57,34 @@ async def test_cancel_after_n_steps_raises_in_the_call_that_writes_the_nth():
     assert [step.label_params for step in store.steps] == [{}, {"file": "a.csv"}, {"done": 1, "total": 5}]
 
 
-def test_run_operation_runs_its_own_loop_in_a_synchronous_test():
+@pytest.mark.parametrize("asgiref", [True, False], ids=["asgiref", "asyncio-run"])
+def test_run_operation_runs_its_own_loop_in_a_synchronous_test(asgiref, monkeypatch):
+    if not asgiref:
+        monkeypatch.setitem(sys.modules, "asgiref.sync", None)
     result, steps = run_operation(_import, 1)
 
     assert result == "imported"
     assert steps[-1] == Step(100.0, "acme.writing", {"done": 1, "total": 1})
+
+
+def test_run_operation_runs_sync_to_async_calls_on_the_calling_thread():
+    sync_to_async = pytest.importorskip("asgiref.sync").sync_to_async
+
+    async def work() -> int:
+        return await sync_to_async(threading.get_ident)()
+
+    thread, _steps = run_operation(work)
+
+    assert thread == threading.get_ident()
+
+
+async def test_run_operation_inside_a_running_loop_raises_without_starting_the_function():
+    started = []
+
+    async def work() -> None:
+        started.append(True)
+
+    with pytest.raises(RuntimeError, match="await record_operation"):
+        run_operation(work)
+
+    assert started == []

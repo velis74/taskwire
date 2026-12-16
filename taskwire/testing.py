@@ -113,5 +113,24 @@ def run_operation(
     session: str = "test",
     **kwargs: Any,
 ) -> tuple[T, list[Step]]:
-    """`record_operation` on an event loop of its own (`asyncio.run`), for a test with no running loop."""
-    return asyncio.run(record_operation(fn, *args, cancel_after=cancel_after, store=store, session=session, **kwargs))
+    """`record_operation` from a test with no running event loop.
+
+    With asgiref installed, it runs through `asgiref.sync.async_to_sync`, so `sync_to_async` calls in
+    `fn` run on the calling thread (a Django test's database connection); otherwise on an event loop of
+    its own (`asyncio.run`). Raises `RuntimeError` when an event loop is running in the calling thread.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError(
+            "taskwire.testing: run_operation() runs its own event loop; await record_operation() in an async test"
+        )
+    try:
+        from asgiref.sync import async_to_sync
+    except ImportError:
+        return asyncio.run(
+            record_operation(fn, *args, cancel_after=cancel_after, store=store, session=session, **kwargs)
+        )
+    return async_to_sync(record_operation)(fn, *args, cancel_after=cancel_after, store=store, session=session, **kwargs)
