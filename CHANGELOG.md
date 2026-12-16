@@ -6,6 +6,15 @@ documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.11] - 2026-12-16
+
+### Added
+
+- `taskwire.testing`: `RecordingStore` records the labelled progress steps an operation commits as `Step(percent,
+  label_key, label_params)` and can request a cancel in the Nth step; `record_operation` (async) and `run_operation`
+  (on an event loop of its own) run a function inside an operation on such a store with coalescing off and return its
+  result and steps; `no_coalescing()` turns coalescing off for a block. See *Testing progress* in the guide.
+
 ## [0.5.10] - 2026-12-04
 
 ### Fixed

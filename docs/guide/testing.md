@@ -1,0 +1,80 @@
+# Testing progress
+
+`taskwire.testing` runs a function inside an operation on a recording store and returns the progress
+steps it committed, so a test asserts on what the user would see. It needs no extra and no framework.
+
+```python
+import taskwire
+
+from taskwire.testing import no_coalescing, record_operation, RecordingStore, run_operation, Step
+
+
+async def import_rows(rows):
+    for done, row in enumerate(rows, start=1):
+        await taskwire.progress.set(percent=100 * done / len(rows),
+                                    label=taskwire.t("acme.importing", done=done, total=len(rows)))
+    return len(rows)
+
+
+async def test_import_reports_each_row():
+    count, steps = await record_operation(import_rows, ["a", "b"])
+
+    assert count == 2
+    assert steps == [
+        Step(50.0, "acme.importing", {"done": 1, "total": 2}),
+        Step(100.0, "acme.importing", {"done": 2, "total": 2}),
+    ]
+```
+
+The function reports through the ambient `taskwire.progress`, as it does in production. Coalescing is
+off while it runs, so every reporter call is one commit. A step is a commit of the running operation
+that carries a label: `Step(percent, label_key, label_params)`, a named tuple. The opening write, a
+parked result and the terminal write are not steps.
+
+## A user cancel after N steps
+
+```python
+store = RecordingStore(cancel_after=1)
+with pytest.raises(taskwire.OperationCancelled):
+    await record_operation(import_rows, ["a", "b"], store=store)
+assert len(store.steps) == 1
+```
+
+The cancel is requested in the Nth step's commit, so the reporter call that writes it raises
+`OperationCancelled` (unless its `raise_on_cancel` is `False`). The steps recorded before an exception
+are on the store the test passed. `record_operation(fn, cancel_after=N)` creates that store itself, for
+a test that asserts only on the exception and its effects, such as a rolled-back transaction.
+
+## Synchronous tests
+
+`run_operation` takes the same arguments and runs `record_operation` on an event loop of its own, for
+a test with no running loop:
+
+```python
+count, steps = run_operation(import_rows, ["a", "b"])
+```
+
+A Django test whose function reaches the database through `sync_to_async` runs it with asgiref, so the
+queries use the test's connection on the test's thread:
+
+```python
+from asgiref.sync import async_to_sync
+
+count, steps = async_to_sync(record_operation)(import_rows, ["a", "b"])
+```
+
+## Other entry points
+
+A test that drives an endpoint or a task which opens the operation itself configures the store and
+turns coalescing off:
+
+```python
+store = RecordingStore(record_unlabelled=True)
+taskwire.configure(store=store)
+with no_coalescing():
+    client.post("/imports", json={...})
+assert store.steps[-1].percent == 100.0
+```
+
+`record_unlabelled=True` also records the commits without a label, with `label_key` `None`. One store
+records the steps of every operation that runs on it, in commit order.

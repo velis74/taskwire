@@ -1,0 +1,117 @@
+"""Test helpers: record the progress steps an operation commits, and cancel it after a number of them.
+
+```python
+_report, steps = await record_operation(import_rows, rows)
+assert [step.label_key for step in steps] == ["acme.reading", "acme.writing"]
+```
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+
+from collections.abc import Awaitable, Callable, Iterator
+from typing import Any, NamedTuple, TypeVar
+
+from .models import Progress, ProgressState
+from .reporter import new_token, operation
+from .settings import settings
+from .store import Commit, MemoryStore
+
+T = TypeVar("T")
+
+__all__ = ["no_coalescing", "record_operation", "RecordingStore", "run_operation", "Step"]
+
+
+class Step(NamedTuple):
+    """One recorded commit: the operation's percent and its label's catalogue key and parameters."""
+
+    percent: float | None
+    label_key: str | None
+    label_params: dict[str, Any]
+
+
+class RecordingStore(MemoryStore):
+    """A `MemoryStore` that appends a `Step` to `steps` for every progress commit of a running operation.
+
+    Recorded are the commits that `set()`, `done()` of a subtask and `flush()` write while the operation is
+    `running`; the opening write of `operation()`, a parked result and the terminal write are not. Without
+    `record_unlabelled`, only commits whose document has a label are recorded.
+
+    `cancel_after=N` requests a cancel of the operation in its Nth recorded commit: the reporter call that
+    writes it raises `OperationCancelled` unless its `raise_on_cancel` is False.
+    """
+
+    def __init__(self, cancel_after: int | None = None, *, record_unlabelled: bool = False) -> None:
+        super().__init__()
+        self.steps: list[Step] = []
+        self.cancel_after = cancel_after
+        self.record_unlabelled = record_unlabelled
+        self._opened: set[str] = set()
+
+    async def commit(self, key: str, progress: Progress, ttl: float) -> Commit:
+        """Record the commit as a `Step`, request the cancel at `cancel_after`, then write it."""
+        running = ProgressState(progress.state) is ProgressState.RUNNING
+        if running and key not in self._opened:
+            self._opened.add(key)
+        elif running and progress.result is None and (progress.label is not None or self.record_unlabelled):
+            label = progress.label
+            self.steps.append(
+                Step(
+                    progress.percent,
+                    label.key if label is not None else None,
+                    dict(label.params or {}) if label is not None else {},
+                )
+            )
+            if len(self.steps) == self.cancel_after:
+                await self.request_cancel(key)
+        return await super().commit(key, progress, ttl)
+
+
+@contextlib.contextmanager
+def no_coalescing() -> Iterator[None]:
+    """Set `settings.progress_interval` to 0 for the block, so every reporter call commits, and restore it."""
+    previous = settings.progress_interval
+    settings.progress_interval = 0
+    try:
+        yield
+    finally:
+        settings.progress_interval = previous
+
+
+async def record_operation(
+    fn: Callable[..., Awaitable[T]],
+    *args: Any,
+    cancel_after: int | None = None,
+    store: RecordingStore | None = None,
+    session: str = "test",
+    **kwargs: Any,
+) -> tuple[T, list[Step]]:
+    """Await `fn(*args, **kwargs)` inside an operation on a `RecordingStore`, with no coalescing.
+
+    Returns `fn`'s result and the recorded steps, in commit order. `fn` reports through the ambient
+    `taskwire.progress`. An exception from `fn`, `OperationCancelled` included, propagates; the steps
+    recorded until then are in `store.steps` of a `store` the caller passes. `cancel_after` creates the
+    store with that value and raises `ValueError` together with `store`.
+    """
+    if store is None:
+        store = RecordingStore(cancel_after)
+    elif cancel_after is not None:
+        raise ValueError("taskwire.testing: pass cancel_after to the RecordingStore you pass as store")
+    with no_coalescing():
+        async with operation(new_token(), session=session, store=store):
+            result = await fn(*args, **kwargs)
+    return result, store.steps
+
+
+def run_operation(
+    fn: Callable[..., Awaitable[T]],
+    *args: Any,
+    cancel_after: int | None = None,
+    store: RecordingStore | None = None,
+    session: str = "test",
+    **kwargs: Any,
+) -> tuple[T, list[Step]]:
+    """`record_operation` on an event loop of its own (`asyncio.run`), for a test with no running loop."""
+    return asyncio.run(record_operation(fn, *args, cancel_after=cancel_after, store=store, session=session, **kwargs))

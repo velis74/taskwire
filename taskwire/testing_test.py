@@ -1,0 +1,61 @@
+"""Tests for the test helpers: recorded steps, a cancel after N steps, the synchronous form."""
+
+from __future__ import annotations
+
+import pytest
+
+import taskwire
+
+from taskwire.testing import record_operation, RecordingStore, run_operation, Step
+
+
+async def _import(rows: int) -> str:
+    await taskwire.progress.set(percent=0, label=taskwire.t("acme.reading"))
+    with taskwire.progress.subtask(0, 50) as reading:
+        await reading.set(percent=50, label=taskwire.t("acme.reading_file", file="a.csv"))
+    with taskwire.progress.subtask(50, 100) as writing:
+        for done in range(1, rows + 1):
+            await writing.set(percent=100 * done / rows, label=taskwire.t("acme.writing", done=done, total=rows))
+    return "imported"
+
+
+async def test_records_the_labelled_steps_of_nested_subtasks_in_order():
+    interval = taskwire.settings.progress_interval
+
+    result, steps = await record_operation(_import, 2)
+
+    assert result == "imported"
+    assert steps == [
+        Step(0.0, "acme.reading", {}),
+        Step(25.0, "acme.reading_file", {"file": "a.csv"}),
+        Step(75.0, "acme.writing", {"done": 1, "total": 2}),
+        Step(100.0, "acme.writing", {"done": 2, "total": 2}),
+    ]
+    assert taskwire.settings.progress_interval == interval
+
+
+async def test_unlabelled_commits_are_recorded_on_request():
+    async def work() -> None:
+        await taskwire.progress.set(percent=40)
+        await taskwire.progress.set(percent=80, label=taskwire.t("acme.saving"))
+
+    store = RecordingStore(record_unlabelled=True)
+    await record_operation(work, store=store)
+
+    assert store.steps == [Step(40.0, None, {}), Step(80.0, "acme.saving", {})]
+
+
+async def test_cancel_after_n_steps_raises_in_the_call_that_writes_the_nth():
+    store = RecordingStore(cancel_after=3)
+
+    with pytest.raises(taskwire.OperationCancelled):
+        await record_operation(_import, 5, store=store)
+
+    assert [step.label_params for step in store.steps] == [{}, {"file": "a.csv"}, {"done": 1, "total": 5}]
+
+
+def test_run_operation_runs_its_own_loop_in_a_synchronous_test():
+    result, steps = run_operation(_import, 1)
+
+    assert result == "imported"
+    assert steps[-1] == Step(100.0, "acme.writing", {"done": 1, "total": 1})

@@ -598,6 +598,41 @@ await run_conformance(MyStore)
 
 `make_store` must accept an optional `clock=` keyword. Every shipped store passes the suite.
 
+## Testing
+
+```python
+from taskwire.testing import no_coalescing, record_operation, RecordingStore, run_operation, Step
+
+class Step(NamedTuple):
+    percent: float | None
+    label_key: str | None
+    label_params: dict[str, Any]
+
+RecordingStore(cancel_after: int | None = None, *, record_unlabelled: bool = False)
+async def record_operation(fn, *args, cancel_after=None, store=None, session="test", **kwargs)
+    -> tuple[result, list[Step]]
+def run_operation(fn, *args, cancel_after=None, store=None, session="test", **kwargs)
+    -> tuple[result, list[Step]]
+def no_coalescing() -> ContextManager[None]
+```
+
+`RecordingStore` is a `MemoryStore` whose `steps` lists a `Step` for every commit of a `running`
+operation that carries a label, in commit order; the opening write, a parked result and the terminal
+write are not recorded. `record_unlabelled=True` records the commits without a label too.
+`cancel_after=N` requests a cancel in the Nth recorded commit.
+
+`record_operation` awaits `fn(*args, **kwargs)` inside `operation(new_token(), session=session,
+store=store)` under `no_coalescing()` and returns `fn`'s result and `store.steps`. Without `store` it
+creates `RecordingStore(cancel_after)`; `cancel_after` together with `store` raises `ValueError`. An
+exception from `fn`, `OperationCancelled` included, propagates; the steps are on the passed store.
+`session`, `store` and `cancel_after` are not passed on to `fn`.
+
+`run_operation` runs `record_operation` with `asyncio.run`, so it raises `RuntimeError` when called
+with an event loop running in its thread.
+
+`no_coalescing()` sets `settings.progress_interval` to 0 for the block and restores the previous value.
+See [Testing progress](../guide/testing.md).
+
 ## Settings
 
 | Setting | Default | Meaning |
