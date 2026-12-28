@@ -472,7 +472,7 @@ wheels = [
 
 [[package]]
 name = "dynamicforms-fastapi-viewsets"
-version = "0.16.5"
+version = "0.17.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi", version = "0.162.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -480,9 +480,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/40/71/f8b59a48ea40fae2a8f48688ed2fb01c98b4cd4a1e9cb59305a0e3850e14/dynamicforms_fastapi_viewsets-0.16.5.tar.gz", hash = "sha256:d318a21ec7009ed36b0cabaecb1b7807222f26091ef17fb3a23492ecaf0a0c41", size = 168238, upload-time = "2026-11-30T17:44:16.852Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/00/5d/c19b1064c8ee704a395807ae85f6933fb41e59de7d788b7a81face0f8372/dynamicforms_fastapi_viewsets-0.17.0.tar.gz", hash = "sha256:6280323ff4f408f8db3ae48b570cc1ceb78825bebe904736ce5213402872bc8e", size = 193777, upload-time = "2026-12-28T11:42:45.29Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a5/a2/dd4111d371156a7af266ea96e277222cdd5f6e2199bd57b1a2db04e75f71/dynamicforms_fastapi_viewsets-0.16.5-py3-none-any.whl", hash = "sha256:25e81faf7baf9b19439fbde7efa90a4ebac4bcf421aff7f45e2c107d913331e9", size = 200659, upload-time = "2026-11-30T17:44:15.062Z" },
+    { url = "https://files.pythonhosted.org/packages/df/6c/630769eb470d3e5f0bc3f0c6a05012a9cb3c395dcb79fc087c04f315c457/dynamicforms_fastapi_viewsets-0.17.0-py3-none-any.whl", hash = "sha256:c5caefa2100f6abd1db0d91fdf2e84dc83734b5dad7cf7be72ba69d9c3934a72", size = 229242, upload-time = "2026-12-28T11:42:43.65Z" },
 ]
 
 [package.optional-dependencies]
@@ -1218,7 +1218,7 @@ wheels = [
 
 [[package]]
 name = "taskwire"
-version = "0.5.11"
+version = "0.5.12"
 source = { editable = "." }
 
 [package.optional-dependencies]

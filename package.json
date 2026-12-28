@@ -1,7 +1,7 @@
 {
   "name": "taskwire",
   "private": false,
-  "version": "0.5.11",
+  "version": "0.5.12",
   "type": "module",
   "description": "Progress reporting and awaitable dialogs for long-running server-side operations.",
   "author": "Jure Erznožnik <jure.erznoznik@velis.si>",
@@ -100,7 +100,7 @@
     "url": "git@github.com:velis74/taskwire.git"
   },
   "peerDependencies": {
-    "@dynamicforms/fastapi-viewsets": ">=0.16.5 <0.17",
+    "@dynamicforms/fastapi-viewsets": ">=0.16.5 <0.18",
     "@dynamicforms/vuetify-inputs": ">=0.17.0 <0.18",
     "@dynamicforms/vuetify-modal-form-kit": "^0.12.4",
     "axios": "^1.13.6",
@@ -129,7 +129,7 @@
     }
   },
   "devDependencies": {
-    "@dynamicforms/fastapi-viewsets": "^0.16.5",
+    "@dynamicforms/fastapi-viewsets": "^0.17.0",
     "@dynamicforms/vuetify-inputs": "^0.17.0",
     "@dynamicforms/vuetify-modal-form-kit": "^0.12.4",
     "@playwright/test": "^1.65.1",
